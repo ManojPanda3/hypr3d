@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "scanned_at": "2026-12-27T12:49:19.713Z",
+  "files": [
+    {
+      "path": "docs/baseline/architecture-overview.md",
+      "title": "Architecture Overview (Baseline)",
+      "summary": "Status: proposed baseline v0.1 · 2026-12-27. Nothing below is implemented yet beyond the C++ CMake scaffold; this document fixes the vocabulary and boundaries for the requirements and the specifica...",
+      "lines": 142,
+      "mtime": 1798375633836.5032
+    },
+    {
+      "path": "docs/baseline/glossary.md",
+      "title": "Glossary",
+      "summary": "| Term | Meaning | |---|---| | **Agent tool** | One of the 8 operations exposed to AI agents over MCP or CLI: `create`, `read`, `update`, `delete`, `run`, `render`, `export`, `spec`. | | **Atomic m...",
+      "lines": 39,
+      "mtime": 1798375633836.5032
+    },
+    {
+      "path": "docs/baseline/project-charter.md",
+      "title": "Project Charter — hypr3d",
+      "summary": "| Field | Value | |---|---| | Project | hypr3d | | Document status | Baseline v0.1 (draft for review) | | Date | 2026-12-27 | | Implementation language | C++20, CMake | | Primary consumers | AI cod...",
+      "lines": 96,
+      "mtime": 1798375633836.5032
+    },
+    {
+      "path": "docs/README.md",
+      "title": "hypr3d Documentation",
+      "summary": "Status: **baseline v0.1 draft** · 2026-12-27 hypr3d is a headless, CPU-first C++ game-asset modeling engine for AI agents — an all-round alternative to Sculta focused on **mid-size game assets** (v...",
+      "lines": 46,
+      "mtime": 1798375633836.5032
+    },
+    {
+      "path": "README.md",
+      "title": "hypr3d",
+      "summary": "Basic C++17 project template built with CMake. ``` . ├── CMakeLists.txt ├── include/hypr3d/      # Public headers ├── src/                 # Library sources + main.cpp └── tests/               # CT...",
+      "lines": 40,
+      "mtime": 1798373374373.722
+    }
+  ]
+}

@@ -1,0 +1,214 @@
+{
+  "schema_version": "1.7.0",
+  "workspaceRoot": "/home/manoj/Projects/hypr3d",
+  "nodes": {
+    "/home/manoj/Projects/hypr3d/include/hypr3d/hypr3d.hpp": {
+      "filePath": "/home/manoj/Projects/hypr3d/include/hypr3d/hypr3d.hpp",
+      "moduleName": "include/hypr3d/hypr3d.hpp",
+      "exports": [
+        "version",
+        "greet"
+      ],
+      "exportLines": {
+        "version": 8,
+        "greet": 11
+      },
+      "exportRanges": {
+        "version": {
+          "startLine": 8,
+          "endLine": 8
+        },
+        "greet": {
+          "startLine": 11,
+          "endLine": 11
+        }
+      },
+      "exportKinds": {
+        "version": "function",
+        "greet": "function"
+      },
+      "imports": [
+        "string"
+      ],
+      "language": "cpp",
+      "mtime": "2026-12-27T12:06:37.629Z",
+      "sizeBytes": 237,
+      "mtimeMs": 1798373197629.5322,
+      "ontology": {
+        "roles": [
+          "source_module"
+        ],
+        "packageBoundary": "include",
+        "routes": [],
+        "dataOperations": [],
+        "security": [],
+        "conventions": [],
+        "findings": [],
+        "links": []
+      }
+    },
+    "/home/manoj/Projects/hypr3d/src/hypr3d.cpp": {
+      "filePath": "/home/manoj/Projects/hypr3d/src/hypr3d.cpp",
+      "moduleName": "src/hypr3d.cpp",
+      "exports": [
+        "version",
+        "greet"
+      ],
+      "exportLines": {
+        "version": 5,
+        "greet": 9
+      },
+      "exportRanges": {
+        "version": {
+          "startLine": 5,
+          "endLine": 7
+        },
+        "greet": {
+          "startLine": 9,
+          "endLine": 11
+        }
+      },
+      "exportKinds": {
+        "version": "function",
+        "greet": "function"
+      },
+      "imports": [
+        "./hypr3d/hypr3d.hpp"
+      ],
+      "language": "cpp",
+      "mtime": "2026-12-27T12:06:37.655Z",
+      "sizeBytes": 212,
+      "mtimeMs": 1798373197655.5332,
+      "ontology": {
+        "roles": [
+          "source_module"
+        ],
+        "packageBoundary": "src/hypr3d.cpp",
+        "routes": [],
+        "dataOperations": [],
+        "security": [],
+        "conventions": [],
+        "findings": [],
+        "links": []
+      }
+    },
+    "/home/manoj/Projects/hypr3d/src/main.cpp": {
+      "filePath": "/home/manoj/Projects/hypr3d/src/main.cpp",
+      "moduleName": "src/main.cpp",
+      "exports": [
+        "main"
+      ],
+      "exportLines": {
+        "main": 5
+      },
+      "exportRanges": {
+        "main": {
+          "startLine": 5,
+          "endLine": 9
+        }
+      },
+      "exportKinds": {
+        "main": "function"
+      },
+      "imports": [
+        "./hypr3d/hypr3d.hpp",
+        "iostream"
+      ],
+      "language": "cpp",
+      "mtime": "2026-12-27T12:06:37.655Z",
+      "sizeBytes": 245,
+      "mtimeMs": 1798373197655.5332,
+      "ontology": {
+        "roles": [
+          "source_module"
+        ],
+        "packageBoundary": "src/main.cpp",
+        "routes": [],
+        "dataOperations": [],
+        "security": [],
+        "conventions": [],
+        "findings": [],
+        "links": []
+      }
+    },
+    "/home/manoj/Projects/hypr3d/tests/test_hypr3d.cpp": {
+      "filePath": "/home/manoj/Projects/hypr3d/tests/test_hypr3d.cpp",
+      "moduleName": "tests/test_hypr3d.cpp",
+      "exports": [
+        "main"
+      ],
+      "exportLines": {
+        "main": 6
+      },
+      "exportRanges": {
+        "main": {
+          "startLine": 6,
+          "endLine": 12
+        }
+      },
+      "exportKinds": {
+        "main": "function"
+      },
+      "imports": [
+        "./hypr3d/hypr3d.hpp",
+        "cassert",
+        "iostream"
+      ],
+      "language": "cpp",
+      "mtime": "2026-12-27T12:06:37.649Z",
+      "sizeBytes": 293,
+      "mtimeMs": 1798373197649.533,
+      "ontology": {
+        "roles": [
+          "test_file"
+        ],
+        "packageBoundary": "tests/test_hypr3d.cpp",
+        "routes": [],
+        "dataOperations": [],
+        "security": [],
+        "conventions": [
+          {
+            "name": "test_file_naming",
+            "evidence": "test_hypr3d.cpp matches test/spec naming"
+          }
+        ],
+        "findings": [],
+        "links": []
+      }
+    }
+  },
+  "edges": [],
+  "metadata": {
+    "generatedAt": "2026-12-27T12:48:51.593Z",
+    "generator": "repo-graph",
+    "nodeCount": 4,
+    "edgeCount": 0
+  },
+  "repoRootId": "hypr3d",
+  "diagnostics": {
+    "extractionFailures": [],
+    "unresolvedImports": [
+      {
+        "file": "src/hypr3d.cpp",
+        "specifier": "./hypr3d/hypr3d.hpp"
+      },
+      {
+        "file": "src/main.cpp",
+        "specifier": "./hypr3d/hypr3d.hpp"
+      },
+      {
+        "file": "tests/test_hypr3d.cpp",
+        "specifier": "./hypr3d/hypr3d.hpp"
+      }
+    ],
+    "oversizedFiles": [],
+    "unsupportedFiles": [],
+    "binaryFiles": [],
+    "unreadableFiles": [],
+    "validationSkippedFiles": [],
+    "extractorInputWitnesses": [],
+    "lowConfidenceEdgeCount": 0,
+    "walkTruncated": false,
+    "incrementalFallbacks": 0
+  }
+}

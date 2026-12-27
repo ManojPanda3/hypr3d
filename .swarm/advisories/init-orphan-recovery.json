@@ -1,0 +1,10 @@
+{
+  "initTimestamp": "2026-12-27T12:48:46.074Z",
+  "warnings": [],
+  "errors": [],
+  "reclaimed": {
+    "removedBranches": [],
+    "removedWorktrees": [],
+    "prunedWorktrees": true
+  }
+}

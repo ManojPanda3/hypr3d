@@ -1,0 +1,17 @@
+# Build directories
+build/
+cmake-build-*/
+
+# IDE / editor
+.vscode/
+.idea/
+compile_commands.json
+
+# Compiled artifacts
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.exe

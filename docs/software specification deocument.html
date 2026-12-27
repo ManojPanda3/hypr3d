@@ -1,0 +1,1270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hypr3d — Software Specification</title>
+<style>
+  :root{
+    --bg:#070b10;
+    --panel:#0d141d;
+    --card:rgba(255,255,255,.04);
+    --line:rgba(255,255,255,.09);
+    --ink:#e8eff7;
+    --muted:#8fa3b8;
+    --accent:#4fd1c5;
+    --accent2:#7aa2ff;
+    --amber:#f6c177;
+    --red:#ff7a85;
+    --green:#7ee787;
+    --violet:#c4a7ff;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow:hidden}
+  #viewport{position:fixed;inset:0;background:
+    radial-gradient(1200px 700px at 78% -10%, rgba(79,209,197,.12), transparent 60%),
+    radial-gradient(900px 600px at 5% 105%, rgba(122,162,255,.10), transparent 60%),
+    linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px);
+    background-size:auto,auto,48px 48px,48px 48px;
+  }
+  #stage{position:absolute;left:50%;top:50%;width:1280px;height:720px;transform:translate(-50%,-50%) scale(1);transform-origin:center center;transition:transform .18s ease}
+  .slide{position:absolute;inset:0;padding:44px 60px 58px;display:flex;flex-direction:column;opacity:0;visibility:hidden;transition:opacity .22s ease;overflow:hidden}
+  .slide.active{opacity:1;visibility:visible}
+  .kicker{font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--accent);font-weight:700;margin-bottom:8px;display:flex;gap:10px;align-items:center}
+  .kicker::before{content:"";width:26px;height:2px;background:var(--accent);display:inline-block}
+  h2{font-size:34px;line-height:1.12;margin:0 0 6px;letter-spacing:-.01em}
+  .sub{color:var(--muted);font-size:15px;line-height:1.45;margin:0 0 16px;max-width:1080px}
+  .body{flex:1;min-height:0;display:flex;flex-direction:column}
+  .cols{display:grid;gap:16px}
+  .c2{grid-template-columns:1fr 1fr}
+  .c3{grid-template-columns:1fr 1fr 1fr}
+  .c4{grid-template-columns:1fr 1fr 1fr 1fr}
+  .gap12{gap:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .card h3{margin:0 0 8px;font-size:15px;color:var(--accent);letter-spacing:.02em;text-transform:uppercase;font-size:11.5px;letter-spacing:.12em}
+  .card p,.card li{font-size:13.5px;line-height:1.48;color:#cfdbe8;margin:0 0 6px}
+  .card ul,.card ol{margin:0;padding-left:18px}
+  .card li{margin-bottom:4px}
+  .card strong{color:#fff}
+  .muted{color:var(--muted)}
+  .accent{color:var(--accent)}
+  .amber{color:var(--amber)}
+  .red{color:var(--red)}
+  .green{color:var(--green)}
+  .violet{color:var(--violet)}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+  table{width:100%;border-collapse:collapse}
+  th{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);text-align:left;padding:7px 9px;border-bottom:1px solid rgba(255,255,255,.16);font-weight:700}
+  td{padding:6px 9px;border-bottom:1px solid rgba(255,255,255,.065);font-size:13px;line-height:1.34;vertical-align:top;color:#d6e1ee}
+  tr:last-child td{border-bottom:none}
+  td.id{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700;color:var(--accent);white-space:nowrap;font-size:12px}
+  td.pri{white-space:nowrap}
+  .tag{display:inline-block;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border:1px solid transparent}
+  .tag.m{color:#0b1f1c;background:var(--accent)}
+  .tag.s{color:#1b1404;background:var(--amber)}
+  .tag.c{color:#0b1326;background:var(--accent2)}
+  .tag.v{color:#06200c;background:var(--green)}
+  .tag.cond{color:#1b1404;background:var(--amber)}
+  .tag.sp{color:#220b0e;background:var(--red)}
+  .tag.def{color:#0e1626;background:#a9b8cc}
+  .tbl{flex:1;min-height:0}
+  .tbl table{table-layout:auto}
+  .note{font-size:11.5px;color:var(--muted);margin-top:8px}
+  .split{display:grid;grid-template-columns:1.1fr .9fr;gap:16px;flex:1;min-height:0}
+  .tall{display:flex;flex-direction:column;min-height:0}
+  .scrollfree{overflow:hidden}
+  .rule{height:1px;background:var(--line);margin:10px 0}
+  pre{margin:0;background:#05090e;border:1px solid var(--line);border-radius:10px;padding:13px 15px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.52;color:#cfe3f5;overflow:hidden;white-space:pre-wrap}
+  pre .k{color:var(--accent)}
+  pre .s{color:var(--amber)}
+  pre .n{color:#e7b7ff}
+  pre .c{color:#5f7288;font-style:italic}
+  /* title slide */
+  .title-slide{justify-content:center;padding:0 86px;background:
+    radial-gradient(700px 420px at 85% 15%, rgba(79,209,197,.16), transparent 65%),
+    radial-gradient(700px 500px at 10% 95%, rgba(122,162,255,.14), transparent 60%);}
+  .title-slide h1{font-size:86px;line-height:.98;margin:0 0 16px;letter-spacing:-.035em;font-weight:800}
+  .title-slide h1 span{color:var(--accent)}
+  .title-slide .lede{font-size:22px;line-height:1.38;color:#c5d4e4;max-width:900px;margin:0 0 24px}
+  .title-meta{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:26px}
+  .pill{border:1px solid var(--line);background:rgba(255,255,255,.035);border-radius:999px;padding:7px 14px;font-size:12.5px;color:#cfdbe8}
+  .title-foot{display:flex;gap:28px;font-size:12.5px;color:var(--muted)}
+  .title-foot strong{color:#dbe7f3;font-weight:600}
+  .bignum{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .stat .v{font-size:34px;font-weight:800;letter-spacing:-.02em;color:var(--accent);line-height:1}
+  .stat .l{font-size:12px;color:var(--muted);margin-top:5px;line-height:1.35}
+  /* diagram */
+  .arch{display:flex;flex-direction:column;gap:9px;flex:1;justify-content:center}
+  .layer{display:grid;gap:9px;align-items:stretch}
+  .layer.l1{grid-template-columns:1fr 1fr}
+  .layer.l2{grid-template-columns:1.15fr .85fr}
+  .layer.l3{grid-template-columns:1.25fr .75fr}
+  .layer.l4{grid-template-columns:1fr 1fr}
+  .layer.l5{grid-template-columns:1fr 1fr 1fr}
+  .box{border:1px solid var(--line);background:rgba(255,255,255,.045);border-radius:10px;padding:10px 13px;text-align:left}
+  .box b{display:block;font-size:13px;color:#fff;margin-bottom:2px}
+  .box small{font-size:11px;color:var(--muted);line-height:1.35;display:block}
+  .box.hi{border-color:rgba(79,209,197,.45);background:rgba(79,209,197,.08)}
+  .box.vk{border-color:rgba(122,162,255,.45);background:rgba(122,162,255,.08)}
+  .arrow{text-align:center;color:var(--muted);font-size:11px;letter-spacing:.16em;line-height:1}
+  .flow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .step{border:1px solid var(--line);background:rgba(255,255,255,.04);border-radius:999px;padding:6px 11px;font-size:11.5px;color:#d6e1ee;white-space:nowrap}
+  .step b{color:var(--accent);font-family:ui-monospace,monospace;font-size:11px;margin-right:4px}
+  .plus{color:var(--muted);font-size:12px}
+  .glossary{display:grid;grid-template-columns:1fr 1fr;gap:8px 18px}
+  .gl{display:grid;grid-template-columns:128px 1fr;gap:8px;font-size:12.5px;line-height:1.4;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.055)}
+  .gl b{color:var(--accent);font-family:ui-monospace,monospace;font-size:11.5px;font-weight:600}
+  .gl span{color:#cfdbe8}
+  .vlist{display:flex;flex-direction:column;gap:7px}
+  .vrow{display:grid;grid-template-columns:56px 1fr;gap:8px;align-items:baseline;font-size:12px;line-height:1.36}
+  .vrow .id{font-family:ui-monospace,monospace;color:var(--accent);font-weight:700;font-size:11px}
+  .vrow .tx{color:#cfdbe8}
+  .callout{border-left:3px solid var(--accent);background:rgba(79,209,197,.07);border-radius:0 10px 10px 0;padding:10px 14px;font-size:13px;line-height:1.45;color:#d6e1ee;margin-top:10px}
+  .callout.warn{border-left-color:var(--amber);background:rgba(246,193,119,.08)}
+  .callout.risk{border-left-color:var(--red);background:rgba(255,122,133,.08)}
+  .bigshot{font-size:15px;line-height:1.5;color:#d6e1ee}
+  /* UI */
+  #chrome{position:fixed;left:0;right:0;bottom:0;height:44px;display:flex;align-items:center;gap:10px;padding:0 14px;z-index:60;pointer-events:none}
+  #bar{position:fixed;left:0;top:0;height:3px;background:linear-gradient(90deg,var(--accent),var(--accent2));width:0;z-index:70;transition:width .25s ease}
+  .ui{pointer-events:auto;background:rgba(10,16,24,.82);backdrop-filter:blur(8px);border:1px solid var(--line);color:#cfdbe8;border-radius:9px;padding:7px 11px;font-size:12px;cursor:pointer;font-family:inherit}
+  .ui:hover{border-color:rgba(79,209,197,.5);color:#fff}
+  #counter{font-family:ui-monospace,monospace;font-size:11.5px;color:var(--muted);padding:0 4px}
+  #spacer{flex:1}
+  .hint{font-size:11px;color:#6f8298;margin-right:6px}
+  #overview{position:fixed;inset:0;background:rgba(4,8,12,.9);backdrop-filter:blur(10px);z-index:80;display:none;padding:34px 36px;overflow:auto}
+  #overview.open{display:block}
+  #overview h2{font-size:22px;margin:0 0 4px}
+  #overview .osub{color:var(--muted);font-size:12.5px;margin-bottom:16px}
+  .ov-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+  .ov-card{text-align:left;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer;color:#d6e1ee;font-family:inherit;min-height:64px}
+  .ov-card:hover{border-color:rgba(79,209,197,.5);background:rgba(79,209,197,.08)}
+  .ov-card.current{border-color:var(--accent);background:rgba(79,209,197,.12)}
+  .ov-card .n{font-family:ui-monospace,monospace;font-size:10.5px;color:var(--accent);display:block;margin-bottom:4px}
+  .ov-card .t{font-size:12px;line-height:1.3}
+  @media print{
+    @page{size:1280px 720px;margin:0}
+    html,body{overflow:visible;background:#070b10;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    #viewport{position:static;background:var(--bg)}
+    #stage{position:static;transform:none!important;width:1280px;height:auto}
+    .slide{position:relative;opacity:1!important;visibility:visible!important;width:1280px;height:720px;page-break-after:always;break-after:page}
+    #chrome,#bar,#overview,.hint{display:none!important}
+  }
+</style>
+</head>
+<body>
+<div id="bar"></div>
+<div id="viewport">
+  <div id="stage">
+
+    <!-- 1. Title -->
+    <section class="slide title-slide active" data-title="Title">
+      <div style="max-width:1040px">
+        <div style="font-family:ui-monospace,monospace;font-size:12px;letter-spacing:.28em;color:var(--accent);text-transform:uppercase;margin-bottom:22px">Software Specification · Baseline v0.1</div>
+        <h1>hypr<span>3d</span></h1>
+        <p class="lede">An agent-first, CPU-first game-asset modeling engine.<br>All-round alternative to Sculta for mid-size assets — ≤8 tools, Hypr-Pipe, GLB-first.</p>
+        <div class="title-meta">
+          <span class="pill">≤ 8 agent tools</span>
+          <span class="pill">Hypr-Pipe superset language</span>
+          <span class="pill">Game-valid ≥ watertight</span>
+          <span class="pill">CPU-first · Vulkan optional (VROOOM)</span>
+          <span class="pill">C++20 · CMake · Headless</span>
+        </div>
+        <div class="title-foot">
+          <div><strong>Date</strong> · 2026-12-27</div>
+          <div><strong>Status</strong> · Baseline for review</div>
+          <div><strong>Scope</strong> · Requirements + viability + architecture</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Agenda -->
+    <section class="slide" data-title="Agenda">
+      <div class="kicker">Contents</div>
+      <h2>Agenda</h2>
+      <p class="sub">Five parts: why the product exists, what the agent and language look like, how the engine is built, what is required, and whether it is viable.</p>
+      <div class="body">
+        <div class="cols c2">
+          <div class="card">
+            <h3>01 · Direction</h3>
+            <p><strong>Problem &amp; context</strong> — why Sculta and general DCCs leave a gap for agents building game assets.</p>
+            <p><strong>Vision, goals, success criteria</strong> — G1–G6 and the measurable bar for v1.</p>
+            <p><strong>Scope</strong> — v1 in-scope and explicit non-goals.</p>
+          </div>
+          <div class="card">
+            <h3>02 · Interface &amp; language</h3>
+            <p><strong>8 agent tools</strong> — create, read, update, delete, run, render, export, spec.</p>
+            <p><strong>Tool contract</strong> — atomic transactions, compact observations, self-describing errors, CLI + MCP parity.</p>
+            <p><strong>Hypr-Pipe</strong> — clean-room superset of Sculta-Pipe with selection algebra and non-destructive modifiers.</p>
+          </div>
+          <div class="card">
+            <h3>03 · Architecture</h3>
+            <p><strong>Modules</strong> — core, lang, render, io, validate, agent, cli, shaders, skills, docs.</p>
+            <p><strong>Document &amp; mesh model</strong> — scene graph, half-edge mesh, modifier stack, history.</p>
+            <p><strong>Rendering</strong> — built-in CPU rasterizer plus optional Vulkan offscreen backend (VROOOM / Lavapipe / GPU).</p>
+          </div>
+          <div class="card">
+            <h3>04 · Requirements &amp; viability</h3>
+            <p><strong>70 requirements</strong> — 56 Must, 9 Should, 5 Could across 9 groups, plus 7 constraints.</p>
+            <p><strong>Viability</strong> — per-requirement verdicts: 45 Viable, 15 Conditional, 5 Spike, 5 Deferred.</p>
+            <p><strong>Risks, spikes, roadmap, decisions</strong> — R1–R12, S1–S5, M0–M3, D1–D7.</p>
+          </div>
+        </div>
+        <div class="callout">Document set: <span class="mono">docs/baseline/</span> (charter, architecture, glossary) · <span class="mono">docs/requirements/</span> (requirements, viability) · <span class="mono">docs/software-specification.html</span> (this deck).</div>
+      </div>
+    </section>
+
+    <!-- 3. Problem -->
+    <section class="slide" data-title="Problem &amp; Context">
+      <div class="kicker">01 · Direction</div>
+      <h2>The problem</h2>
+      <p class="sub">AI agents can write code, but they still lack a modeling surface designed for how they work — and existing options each miss the mid-size game-asset target.</p>
+      <div class="body">
+        <div class="cols c3">
+          <div class="card">
+            <h3>General DCC / Blender-class tools</h3>
+            <ul>
+              <li>Hundreds of operators and UI concepts; agent tool schemas and workflows explode.</li>
+              <li>Built around interactive viewport editing, not compact headless tool loops.</li>
+              <li>Non-trivial automation surface and packaging footprint.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>CAD kernels &amp; Sculta</h3>
+            <ul>
+              <li>Proven small tool surface (Sculta: 4 MCP tools, compact schemas) — but oriented to strict watertight manifold parts.</li>
+              <li>Game assets are open, overlapping, multi-part, ngon-tolerant, UV/material/budget-driven.</li>
+              <li>No LOD, collision, validation profiles, or GLB-first pipeline.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>What mid-size game assets need</h3>
+            <ul>
+              <li>Vehicles, buildings, kit modules, props — 10k–500k triangles.</li>
+              <li>Primitives, profiles/sweeps, booleans, modifiers, selection edits.</li>
+              <li>Materials + UV, preview to inspect, validation to verify, GLB/OBJ/STL to ship.</li>
+              <li>Fast, deterministic, headless, CPU-only capable.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="rule"></div>
+        <div class="grid c2 cols">
+          <div class="card">
+            <h3>The gap hypr3d targets</h3>
+            <p>An <strong>agent-first</strong> modeling loop with a hard cap of 8 tools, a genuinely expressive pipe language, game-valid geometry policy, built-in verification and preview, and clean interchange — all in <strong>one small C++ headless binary</strong> that needs no GPU.</p>
+          </div>
+          <div class="card">
+            <h3>Reference point: Sculta</h3>
+            <p>Public facts reviewed: 4 MCP tools (<span class="mono">eval</span>, <span class="mono">inspect</span>, <span class="mono">tx</span>, <span class="mono">export</span>), strict watertight manifold gate, pure Rust, GPL-3.0. hypr3d takes the <em>ideas</em> (small surface, language-driven modeling) and is <strong>clean-room</strong>.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Vision & positioning -->
+    <section class="slide" data-title="Vision &amp; Positioning">
+      <div class="kicker">01 · Direction</div>
+      <h2>Vision &amp; positioning</h2>
+      <p class="sub">hypr3d is the all-round, agent-first modeling engine for mid-size game assets: expressive like a scripting DCC, constrained like a purpose-built agent tool.</p>
+      <div class="body">
+        <div class="tbl">
+          <table>
+            <thead><tr><th style="width:130px">Dimension</th><th>hypr3d</th><th>Sculta</th><th>General DCC (Blender-class)</th></tr></thead>
+            <tbody>
+              <tr><td class="accent"><strong>Primary user</strong></td><td>AI agent + technical artist building game assets</td><td>AI agent building CAD-like parts</td><td>Human artist in a GUI</td></tr>
+              <tr><td class="accent"><strong>Agent tools</strong></td><td><strong>8</strong> CRUD + run + render + export + spec</td><td>4 (<span class="mono">eval, inspect, tx, export</span>)</td><td>Hundreds of operators; no native agent contract</td></tr>
+              <tr><td class="accent"><strong>Language</strong></td><td>Hypr-Pipe: clean-room superset of Sculta-Pipe + selection algebra, modifiers, UV/material/game ops</td><td>Sculta-Pipe (pipe chains, defs, comprehensions)</td><td>Python API / UI operators</td></tr>
+              <tr><td class="accent"><strong>Geometry policy</strong></td><td>Game-valid ≥ watertight: open meshes, overlapping sub-meshes, ngons; manifold is warning</td><td>Strict watertight manifold gate</td><td>Permissive, but user must know what to check</td></tr>
+              <tr><td class="accent"><strong>Render / preview</strong></td><td>Built-in CPU rasterizer; optional Vulkan offscreen (VROOOM / Lavapipe / GPU), auto fallback</td><td>Not a preview-first loop</td><td>GPU viewport required</td></tr>
+              <tr><td class="accent"><strong>Interchange</strong></td><td>GLB/glTF first, OBJ, STL, PNG, native <span class="mono">.hypr3d</span>; game validation + LOD/collision</td><td>Export-focused</td><td>Broad, heavy, plugin-based</td></tr>
+              <tr><td class="accent"><strong>Runtime</strong></td><td>C++20, single binary, headless, CPU-first, deterministic</td><td>Pure Rust</td><td>Large app, GPU, Python runtime</td></tr>
+              <tr><td class="accent"><strong>License</strong></td><td>Permissive recommended (Apache-2.0 / MIT), clean-room</td><td>GPL-3.0</td><td>GPL (Blender)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout"><strong>Positioning statement:</strong> for agents and technical artists who need shipping-ready mid-size game assets without a GUI or GPU, hypr3d is a headless C++ engine with at most eight tools, the Hypr-Pipe language, built-in preview and validation, and GLB-first export.</div>
+      </div>
+    </section>
+
+    <!-- 5. Goals -->
+    <section class="slide" data-title="Goals &amp; Success Criteria">
+      <div class="kicker">01 · Direction</div>
+      <h2>Goals &amp; success criteria</h2>
+      <p class="sub">Six goals (G1–G6) translate into measurable acceptance for v1.</p>
+      <div class="body">
+        <div class="cols c2 gap12">
+          <div class="card"><h3>G1 · Confusing-free agent surface</h3><p>Exactly 8 tools; combined schemas ≤ 1,500 tokens; stable string names everywhere; compact observations; self-describing errors.</p></div>
+          <div class="card"><h3>G2 · Expressive, learnable language</h3><p>Superset of Sculta-Pipe plus selection algebra, modifiers and domain ops; <span class="mono">SKILL.md</span> ≤ ~4k tokens; progressive <span class="mono">spec</span> topics.</p></div>
+          <div class="card"><h3>G3 · Game-ready modeling</h3><p>Open/overlapping/ngon meshes; modifiers; materials and UV; LODs and collision; budget assertions; GLB that passes Khronos validator.</p></div>
+          <div class="card"><h3>G4 · Fast verify loop</h3><p>Edit → preview → validate in seconds on CPU; deterministic fallback; provisional interactive targets (op ≤ 50 ms, warm 512 px ≤ 300 ms).</p></div>
+          <div class="card"><h3>G5 · Clean interoperability</h3><p>GLB/glTF, OBJ, STL, PNG; hierarchy, materials, textures, UVs, normals, sockets as nodes; native versioned save/load.</p></div>
+          <div class="card"><h3>G6 · Compact, portable, headless</h3><p>One binary; default build needs no GPU and no Rust; Linux x86-64 primary; Windows/macOS build with fallback rasterizer.</p></div>
+        </div>
+        <div class="rule"></div>
+        <div class="cols c4">
+          <div class="stat"><div class="v">8</div><div class="l">tools max · ≤1,500 o200k tokens</div></div>
+          <div class="stat"><div class="v">≥80%</div><div class="l">zero-shot pass@1 · ≤8 calls median</div></div>
+          <div class="stat"><div class="v">≤4k</div><div class="l">tokens for SKILL.md core workflows</div></div>
+          <div class="stat"><div class="v">0</div><div class="l">GPU required · validator-clean GLB</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Scope -->
+    <section class="slide" data-title="Scope: In / Out">
+      <div class="kicker">01 · Direction</div>
+      <h2>Scope — what v1 is and is not</h2>
+      <p class="sub">Ship a focused game-asset loop before breadth. Everything below “out” is explicitly not required for the first usable release.</p>
+      <div class="body">
+        <div class="split">
+          <div class="card tall">
+            <h3 class="green">In scope for v1 (Must + Should)</h3>
+            <div class="cols c2 gap12">
+              <ul>
+                <li>Primitives, 2D profiles, extrude/revolve/loft/sweep</li>
+                <li>Transforms, align, snap, pivots, sockets</li>
+                <li>Selection algebra + direct edits with rollback</li>
+                <li>Ordered, named, non-destructive modifier stack</li>
+                <li>Booleans on closed solids with clean failure</li>
+                <li>Game-valid geometry (open, overlapping, ngons)</li>
+                <li>Scene document, collections, hierarchy, instances</li>
+                <li>History: snapshots, checkpoint, undo/redo, rollback</li>
+              </ul>
+              <ul>
+                <li>Principled PBR materials + PNG/JPEG textures</li>
+                <li>UV unwrap, seams, pack, multiple channels, metrics</li>
+                <li>CPU preview + diagnostic modes; optional Vulkan PBR</li>
+                <li>LOD chains, collision proxies, budget assertions</li>
+                <li>Validation profiles for prop/vehicle/building/kit</li>
+                <li>GLB/glTF, OBJ, STL, PNG, native save/load</li>
+                <li>8 tools over CLI and stateful MCP; SKILL.md + spec</li>
+                <li>Determinism, sandboxing, limits, CI gates</li>
+              </ul>
+            </div>
+          </div>
+          <div class="card tall">
+            <h3 class="red">Out of scope for v1</h3>
+            <ul>
+              <li>Sculpting and dynamic topology</li>
+              <li>Rigging, armatures, skinning, animation</li>
+              <li>Physics, simulation, cloth</li>
+              <li>Texture painting</li>
+              <li>Procedural node-graph shader editor</li>
+              <li>Photoreal path tracing / Cycles-class rendering</li>
+              <li>Full-featured desktop GUI/viewport</li>
+              <li>Native <span class="mono">.blend</span> file support</li>
+              <li>Mandatory FBX support</li>
+              <li>Texture baking (AO / normal)</li>
+            </ul>
+            <div class="rule"></div>
+            <p class="note">Deferred <em>Could</em> items may return post-v1: curves &amp; deformers &amp; text3d (MD-11), procedural textures &amp; baking (MU-06), turntables / ray-query baking (RD-07), validation JSON (VL-05), FBX/USD/Blender bridge/CAD formats (IO-06).</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. 8 tools -->
+    <section class="slide" data-title="Agent Surface: 8 Tools">
+      <div class="kicker">02 · Interface</div>
+      <h2>The agent surface: exactly 8 tools</h2>
+      <p class="sub">CRUD for the scene document, plus execution, preview, interchange, and documentation. No other tools are exposed (AI-01, CN-02).</p>
+      <div class="body">
+        <div class="tbl">
+          <table>
+            <thead><tr><th style="width:80px">Tool</th><th style="width:86px">Class</th><th>Purpose</th><th style="width:430px">Key arguments / semantics</th></tr></thead>
+            <tbody>
+              <tr><td class="id">create</td><td><span class="tag m">mutate</span></td><td>Add entities, primitives, materials; delete-free creation</td><td><span class="mono">path, type, args, source?</span> — import GLB/OBJ via <span class="mono">source</span></td></tr>
+              <tr><td class="id">read</td><td><span class="tag">observe</span></td><td>Inspect entities, stats, history, and run checks</td><td><span class="mono">target?, checks?, profile?, level?</span> — compact observations only</td></tr>
+              <tr><td class="id">update</td><td><span class="tag m">mutate</span></td><td>Change properties, transforms, parameters, material/UV data</td><td><span class="mono">target, ops[]</span> — atomic; rollback on error</td></tr>
+              <tr><td class="id">delete</td><td><span class="tag m">mutate</span></td><td>Remove objects, materials, modifiers, history ranges</td><td><span class="mono">target</span> — refuses if breaking references unless cascade requested</td></tr>
+              <tr><td class="id">run</td><td><span class="tag m">mutate</span></td><td>Evaluate Hypr-Pipe scripts; manage history (undo/redo/checkpoint/rollback/reset)</td><td><span class="mono">script | file</span>; transaction per call; session bindings persist</td></tr>
+              <tr><td class="id">render</td><td><span class="tag">preview</span></td><td>Write PNG previews from views or selections</td><td><span class="mono">target?, view, mode, size, camera, background, out</span></td></tr>
+              <tr><td class="id">export</td><td><span class="tag">output</span></td><td>Write GLB/glTF, OBJ, STL, native document, scripts</td><td><span class="mono">format, path, selection?, options</span> — atomic writes</td></tr>
+              <tr><td class="id">spec</td><td><span class="tag">docs</span></td><td>Return progressive documentation topics and cheat sheets</td><td><span class="mono">topic</span>: language, selectors, modifiers, materials, uv, game, render, io, limits, stdlib, grammar</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout"><strong>Design rule:</strong> new capability goes into the language or existing tool arguments — never a ninth tool. Validation is a mode of <span class="mono">read</span>; import is <span class="mono">create(source=…)</span>; history is <span class="mono">run</span>; docs are <span class="mono">spec</span>.</div>
+      </div>
+    </section>
+
+    <!-- 8. Tool contract -->
+    <section class="slide" data-title="Tool Contract &amp; Transports">
+      <div class="kicker">02 · Interface</div>
+      <h2>Tool contract &amp; transports</h2>
+      <p class="sub">One dispatcher, two transports. The agent sees the same semantics through CLI and MCP.</p>
+      <div class="body">
+        <div class="cols c2">
+          <div class="card">
+            <h3>Transports &amp; state</h3>
+            <ul>
+              <li><strong>One binary:</strong> <span class="mono">hypr3d &lt;tool&gt; …</span> CLI subcommands and <span class="mono">hypr3d mcp</span> use the same dispatcher (AI-07, CN-06).</li>
+              <li><strong>MCP stdio:</strong> JSON-RPC 2.0 with <span class="mono">initialize</span>, <span class="mono">ping</span>, <span class="mono">tools/list</span>, <span class="mono">tools/call</span>; persistent document + renderer context (AI-08).</li>
+              <li><strong>Addressing:</strong> stable string paths/names for objects, materials, collections, images, modifiers. Never numeric vertex/face indices (AI-03).</li>
+              <li><strong>Session:</strong> top-level bindings persist across calls; <span class="mono">_name</span> is local to the call (LN-03).</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Atomicity &amp; history</h3>
+            <ul>
+              <li><strong>All-or-nothing mutations:</strong> syntax error, evaluation error, failed <span class="mono">expect</span>, or internal failure leaves document unchanged (AI-04).</li>
+              <li><strong>Snapshot per mutating call</strong> with named <span class="mono">checkpoint</span>, <span class="mono">undo</span>, <span class="mono">redo</span>, <span class="mono">rollback</span>, <span class="mono">reset</span> via <span class="mono">run</span> (MD-10).</li>
+              <li><strong>Assertions:</strong> <span class="mono">expect(cond, "msg")</span> evaluated pre-commit; failure reports actual vs expected and rolls back (LN-09).</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Compact observations</h3>
+            <ul>
+              <li>Responses carry changed entities, key stats (tris, verts, bbox, materials), warnings, errors.</li>
+              <li>Clean success stays small; large scenes are summarized, never dumped (AI-05).</li>
+              <li><span class="mono">read(checks:true)</span> returns a game-readiness report: entity, rule, severity, measured vs threshold, hint (VL-01).</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Self-describing errors &amp; docs</h3>
+            <ul>
+              <li>Line/column, expected vs found, nearest valid op/argument (“did you mean”), relevant <span class="mono">spec</span> topic (AI-06).</li>
+              <li>Progressive docs via <span class="mono">spec(topic)</span>; <span class="mono">SKILL.md</span> ≤ ~4k tokens covers core workflows alone (AI-09).</li>
+              <li>Limits are explicit and documented: statements, faces, list sizes, macro depth, memory, timeout (LN-08).</li>
+            </ul>
+          </div>
+        </div>
+        <div class="callout warn"><strong>Security boundary:</strong> file IO only through allowed builtins, confined to configured project roots (<span class="mono">--root</span>); rejection of traversal/symlink escapes before any write (AI-10, NF-06). No arbitrary host execution from scripts.</div>
+      </div>
+    </section>
+
+    <!-- 9. Hypr-Pipe overview -->
+    <section class="slide" data-title="Hypr-Pipe Language">
+      <div class="kicker">02 · Interface</div>
+      <h2>Hypr-Pipe: language overview</h2>
+      <p class="sub">A clean-room superset of Sculta-Pipe. Everything composes through pipe chains; domain operations are builtins, not new tools.</p>
+      <div class="body">
+        <div class="cols c3">
+          <div class="card">
+            <h3>Core syntax (superset)</h3>
+            <ul>
+              <li>Variables and bindings; <span class="mono">def</span> macros</li>
+              <li><span class="mono">|</span> pipe chains</li>
+              <li>Positional + keyword arguments</li>
+              <li>List literals and comprehensions (<span class="mono">for</span> / <span class="mono">if</span>)</li>
+              <li><span class="mono">if/else</span> expressions, <span class="mono">range()</span>, comments</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Selection algebra</h3>
+            <ul>
+              <li>Predicates: normal, material, area, boundary, sharp, connectivity, position</li>
+              <li>Set ops <span class="mono">&amp;</span>, <span class="mono">|</span>, <span class="mono">-</span></li>
+              <li>Navigation: <span class="mono">grow</span>, <span class="mono">loop</span>, <span class="mono">ring</span>, <span class="mono">similar</span></li>
+              <li><span class="mono">save("name")</span> / <span class="mono">"name"</span> recall</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Non-destructive modifiers</h3>
+            <ul>
+              <li>Uniform <span class="mono">mod("type", args…)</span></li>
+              <li>bevel, mirror, array, radial, solidify, subsurf, boolean, decimate, triangulate</li>
+              <li>Named; update / remove / reorder / apply</li>
+              <li>Base mesh unchanged; evaluated mesh cached</li>
+            </ul>
+          </div>
+        </div>
+        <div class="rule"></div>
+        <div class="cols c3">
+          <div class="card">
+            <h3>Direct edits (selectors as targets)</h3>
+            <p><span class="mono">extrude, inset, bevel, loopcut, bisect, bridge, spin, subdivide, weld, dissolve, separate, join, flip, recalc_normals</span></p>
+          </div>
+          <div class="card">
+            <h3>Domain builtins</h3>
+            <p><strong>Materials:</strong> <span class="mono">material, mat</span> · <strong>UV:</strong> <span class="mono">seams, uv_unwrap, uv_pack, uv_scale, texel_density</span> · <strong>Scene:</strong> <span class="mono">collection, link, instance, pivot, socket, align, on, snap</span> · <strong>Game:</strong> <span class="mono">lod, collision, triangulate, expect</span></p>
+          </div>
+          <div class="card">
+            <h3>Units, determinism, constraints</h3>
+            <p>Z-up, metres default; <span class="mono">units("mm"|"cm"|"m"|"in"|"ft")</span> with conversion on export. Deterministic evaluation and explicit limits. Optional <span class="mono">spec(grammar)</span> emits GBNF aligned with the parser.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 10. Code examples -->
+    <section class="slide" data-title="Hypr-Pipe by Example">
+      <div class="kicker">02 · Interface</div>
+      <h2>Hypr-Pipe by example</h2>
+      <p class="sub">Target syntax — illustrative only at baseline, showing how selections, modifiers, checks, preview and export compose in one script.</p>
+      <div class="body">
+        <div class="split">
+          <div class="card tall" style="padding:12px 12px">
+<pre><span class="c"># building.hypr — a modular wall with boolean openings</span>
+wall = box(<span class="n">6.0</span>, <span class="n">0.20</span>, <span class="n">3.0</span>, at=[<span class="n">0</span>,<span class="n">0</span>,<span class="n">1.5</span>])
+  | material(<span class="s">"brick"</span>, color=<span class="s">"#b85c38"</span>, roughness=<span class="n">0.85</span>)
+
+win  = box(<span class="n">1.2</span>, <span class="n">0.30</span>, <span class="n">1.4</span>, at=[<span class="n">-1.6</span>,<span class="n">0</span>,<span class="n">1.7</span>])
+door = box(<span class="n">1.0</span>, <span class="n">0.30</span>, <span class="n">2.2</span>, at=[<span class="n">1.2</span>,<span class="n">0</span>,<span class="n">1.1</span>])
+
+building = wall | boolean(<span class="s">"cut"</span>, win | join(door))
+  | mod(<span class="s">"bevel"</span>, width=<span class="n">0.02</span>, segments=<span class="n">2</span>)
+  | mod(<span class="s">"triangulate"</span>)
+
+<span class="c"># selection algebra → direct edits → material slot</span>
+trim_faces = select(building, normal ≈ [<span class="n">0</span>,-<span class="n">1</span>,<span class="n">0</span>] &amp; area &gt; <span class="n">2</span>)
+trim_faces | inset(<span class="n">0.08</span>) | extrude(<span class="n">-0.12</span>)
+           | material(<span class="s">"trim"</span>, color=<span class="s">"#e8e2d4"</span>)
+
+<span class="c"># game pipeline: LODs, collision, budget assertions</span>
+lod(<span class="s">"building_lod"</span>, ratios=[<span class="n">0.5</span>, <span class="n">0.25</span>], preserve_uv=<span class="n">true</span>)
+collision(<span class="s">"building_col"</span>, type=<span class="s">"convex"</span>)
+expect(triangles(building) &lt; <span class="n">2500</span>, <span class="s">"budget exceeded"</span>)
+
+render(<span class="s">"preview.png"</span>, target=building, view=<span class="s">"iso"</span>,
+       mode=<span class="s">"shaded"</span>, size=<span class="n">1024</span>)
+export(<span class="s">"building.glb"</span>, scene=building, triangulate=<span class="n">true</span>)</pre>
+          </div>
+          <div class="tall" style="display:flex;flex-direction:column;gap:10px">
+            <div class="card"><h3>What this demonstrates</h3><ul>
+              <li><strong>Composability:</strong> boxes pipe into booleans, modifiers, checks, renders, exports.</li>
+              <li><strong>Selection-first editing:</strong> predicates and set ops replace index bookkeeping.</li>
+              <li><strong>Game operations are language:</strong> LOD, collision, and budget assertions need no new tools.</li>
+              <li><strong>One transaction:</strong> a failing <span class="mono">expect</span> rolls the whole script back.</li>
+            </ul></div>
+            <div class="card"><h3>Graceful failure contract</h3><ul>
+              <li>Open/degenerate boolean operands return a clear error or documented warning, never a crash (MD-06).</li>
+              <li>Unknown op or bad argument suggests the nearest valid name and links a <span class="mono">spec</span> topic (AI-06).</li>
+            </ul></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 11. Architecture -->
+    <section class="slide" data-title="Architecture Overview">
+      <div class="kicker">03 · Architecture</div>
+      <h2>Architecture overview</h2>
+      <p class="sub">Modular static library <span class="mono">hypr3d_lib</span> behind one executable <span class="mono">hypr3d</span>. Dependencies point inward to core; Vulkan is an optional leaf.</p>
+      <div class="body">
+        <div class="arch">
+          <div class="layer l1">
+            <div class="box hi"><b>agent — tool dispatcher</b><small>8 tool schemas · JSON-RPC MCP stdio + CLI · schema validation · compact observations</small></div>
+            <div class="box"><b>cli — single executable</b><small><span class="mono">hypr3d &lt;tool&gt;</span> subcommands · <span class="mono">hypr3d mcp</span> · config/roots · parity with MCP</small></div>
+          </div>
+          <div class="arrow">▼</div>
+          <div class="layer l2">
+            <div class="box hi"><b>lang — Hypr-Pipe frontend</b><small>lexer/parser/AST · evaluator &amp; limits · selection algebra · builtins · diagnostics &amp; suggestions · optional GBNF</small></div>
+            <div class="box"><b>validate — rules &amp; profiles</b><small>game-readiness checks · measurements · contact/interference · budget rules · format validation</small></div>
+          </div>
+          <div class="arrow">▼</div>
+          <div class="layer l3">
+            <div class="box hi"><b>core — document &amp; mesh kernel</b><small>scene graph, collections, hierarchy, instances · half-edge mesh · primitives, edits, modifiers, booleans · materials, UV, normals/tangents · history/transactions</small></div>
+            <div class="box"><b>io — interchange</b><small>GLB/glTF, OBJ, STL, PNG · native <span class="mono">.hypr3d</span>/<span class="mono">.hypr</span> · atomic writes · root confinement</small></div>
+          </div>
+          <div class="arrow">▼</div>
+          <div class="layer l4">
+            <div class="box"><b>render — backend interface</b><small>camera framing, views, modes · always-available CPU rasterizer (diagnostics, fallback, golden tests)</small></div>
+            <div class="box vk"><b>render/vulkan — optional backend</b><small>offscreen PBR shaded · auto: hardware → VROOOM → Lavapipe → rasterizer · compiled only with <span class="mono">HYPR3D_ENABLE_VULKAN</span></small></div>
+          </div>
+          <div class="layer l5" style="margin-top:4px">
+            <div class="box"><b>shaders/</b><small>GLSL subset for PBR/diagnostic modes; SPIR-V for Vulkan</small></div>
+            <div class="box"><b>skills/hypr3d/SKILL.md</b><small>≤ ~4k tokens agent quick-start; mirrors <span class="mono">spec</span> topics</small></div>
+            <div class="box"><b>docs/</b><small>baseline, requirements, viability, this specification deck</small></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 12. Document & mesh model -->
+    <section class="slide" data-title="Document &amp; Mesh Model">
+      <div class="kicker">03 · Architecture</div>
+      <h2>Document &amp; mesh model</h2>
+      <p class="sub">Everything the agent addresses by name lives in a versioned document; every mutation flows through transactions.</p>
+      <div class="body">
+        <div class="cols c2">
+          <div class="card">
+            <h3>Scene document (<span class="mono">.hypr3d</span>)</h3>
+            <ul>
+              <li><strong>Collections → objects:</strong> transform, visibility, tags, parent link, material slots, modifier stack, shared mesh or instance reference.</li>
+              <li><strong>Mesh:</strong> half-edge topology; vertices, edges, faces (ngons allowed); UV layers, normals, MikkTSpace tangents, vertex colours, per-face material index.</li>
+              <li><strong>Assets:</strong> materials, texture images, sockets/pivots (named empties), scripts, settings (units, profiles).</li>
+              <li><strong>Format:</strong> versioned JSON/binary native document + <span class="mono">.hypr</span> scripts; save/load resumes exactly (IO-04).</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Geometry &amp; editing rules</h3>
+            <ul>
+              <li><strong>Game-valid ≥ watertight:</strong> open surfaces, boundaries, ngons, disconnected shells, interpenetrating sub-meshes, non-manifold edges are accepted; validation reports them as info/warning (MD-07).</li>
+              <li><strong>Invariants first:</strong> every direct edit maintains half-edge invariants or rolls back; fuzz corpus before breadth (LN-05, MD-04).</li>
+              <li><strong>Booleans:</strong> guaranteed on closed solids via a proven library (e.g. <span class="mono">manifold</span>, Apache-2.0); open/degenerate operands fail or warn cleanly (MD-06).</li>
+              <li><strong>Modifier stack:</strong> ordered, named, toggleable, editable records; base mesh immutable until apply (MD-05).</li>
+            </ul>
+          </div>
+        </div>
+        <div class="rule"></div>
+        <div class="cols c3">
+          <div class="card"><h3>History &amp; rollback</h3><p>Snapshot per mutating call; named checkpoints; undo/redo/rollback/reset via <span class="mono">run</span>. Copy-on-write / structural sharing keeps snapshots cheap for large meshes (MD-10).</p></div>
+          <div class="card"><h3>Naming &amp; references</h3><p>Stable string paths; deterministic rename/reparent semantics that update references or refuse; hierarchy-cycle detection. Sockets and pivots survive as named glTF nodes.</p></div>
+          <div class="card"><h3>Determinism</h3><p>Ordered containers for every observable output; stable IDs, sorting, and serialization; identical input → identical geometry, diagnostics and export bytes (NF-03, LN-08).</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 13. Rendering -->
+    <section class="slide" data-title="Rendering Strategy">
+      <div class="kicker">03 · Architecture</div>
+      <h2>Rendering strategy: CPU-first, Vulkan optional</h2>
+      <p class="sub">The schema never changes with backend. The built-in rasterizer always works; Vulkan offscreen raises shaded preview quality when available.</p>
+      <div class="body">
+        <div class="split">
+          <div class="card tall">
+            <h3>Backend interface &amp; selection</h3>
+            <p><strong>Built-in CPU rasterizer (always available):</strong> diagnostic modes — <span class="mono">clay, wire, uv, normals, material_id, section</span> — fallback <span class="mono">shaded</span>, and byte-stable golden tests. Builds and runs with Vulkan disabled (RD-03).</p>
+            <p><strong>Optional Vulkan offscreen backend:</strong> higher-quality PBR shaded previews with VROOOM (CPU ICD), Lavapipe, or a hardware GPU ICD (RD-04).</p>
+            <div class="flow" style="margin:8px 0 4px">
+              <span class="step"><b>auto</b> hardware GPU ICD</span><span class="plus">→</span>
+              <span class="step"><b>auto</b> VROOOM</span><span class="plus">→</span>
+              <span class="step"><b>auto</b> Lavapipe</span><span class="plus">→</span>
+              <span class="step"><b>auto</b> CPU rasterizer</span>
+            </div>
+            <p class="note">Selected backend is reported in render stats. If Vulkan/VROOOM is unavailable, render still succeeds via fallback. Persistent renderer context in MCP mode (RD-05).</p>
+            <div class="rule"></div>
+            <p><strong>Outputs:</strong> PNG views <span class="mono">quad, front, back, left, right, top, bottom, iso</span>; target/selection framing; ortho or perspective; default 512 px (1024 common); transparent background; labeled multi-view sheets (RD-01).</p>
+            <p><strong>Modes:</strong> <span class="mono">shaded</span> (PBR), <span class="mono">clay</span>, <span class="mono">wire</span>, <span class="mono">uv</span> (checker), <span class="mono">normals</span>, <span class="mono">material_id</span>, <span class="mono">section</span> (clipped cutaway) (RD-02).</p>
+          </div>
+          <div class="card tall">
+            <h3 class="amber">VROOOM — facts &amp; caveats</h3>
+            <ul>
+              <li>Google <strong>VROOOM</strong>: Rust software Vulkan 1.4 ICD using Cranelift JIT + SIMD and a multicore super-tile scheduler; headless <span class="mono">VK_EXT_headless_surface</span>.</li>
+              <li><strong>v0.5, experimental</strong>; <strong>Linux/Android 64-bit only</strong>; <strong>not Khronos-conformant</strong> at baseline.</li>
+              <li>Apache-2.0 licensed. It is a <em>Vulkan driver/ICD</em>, not a renderer library: loaded through the Vulkan loader (<span class="mono">VK_DRIVER_FILES</span> / <span class="mono">VK_ICD_FILENAMES</span>).</li>
+              <li>Therefore: optional, version-pinned, behind a feature flag, never required; spike S1 measures it against Lavapipe and the rasterizer (CN-04).</li>
+            </ul>
+            <div class="rule"></div>
+            <h3>Provisional performance targets</h3>
+            <p>Warm quad preview on reference Linux CPU for a 150k-triangle scene: <strong>512 px ≤ 300 ms</strong>, <strong>1024 px ≤ 1.2 s</strong>. Final numbers locked after M0 benchmark; cold-start budget documented (RD-05, NF-01).</p>
+            <div class="callout warn" style="margin-top:8px"><strong>Determinism split:</strong> fallback rasterizer output is byte-identical; Vulkan output is visually stable and tolerance-checked (NF-03).</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 14. Requirements overview -->
+    <section class="slide" data-title="Requirements Overview">
+      <div class="kicker">04 · Requirements</div>
+      <h2>Requirements overview</h2>
+      <p class="sub">70 requirements in nine groups, prioritised with MoSCoW, plus 7 mandatory constraints. Each requirement has a testable acceptance criterion and a verification method.</p>
+      <div class="body">
+        <div class="split">
+          <div class="tall">
+            <table>
+              <thead><tr><th>Group</th><th>Prefix</th><th style="text-align:right">Must</th><th style="text-align:right">Should</th><th style="text-align:right">Could</th><th style="text-align:right">Total</th></tr></thead>
+              <tbody>
+                <tr><td>Agent interface</td><td class="id">AI</td><td style="text-align:right">9</td><td style="text-align:right">1</td><td style="text-align:right">0</td><td style="text-align:right"><strong>10</strong></td></tr>
+                <tr><td>Language</td><td class="id">LN</td><td style="text-align:right">8</td><td style="text-align:right">2</td><td style="text-align:right">0</td><td style="text-align:right"><strong>10</strong></td></tr>
+                <tr><td>Modeling &amp; scene</td><td class="id">MD</td><td style="text-align:right">10</td><td style="text-align:right">0</td><td style="text-align:right">1</td><td style="text-align:right"><strong>11</strong></td></tr>
+                <tr><td>Materials &amp; UV</td><td class="id">MU</td><td style="text-align:right">4</td><td style="text-align:right">1</td><td style="text-align:right">1</td><td style="text-align:right"><strong>6</strong></td></tr>
+                <tr><td>Rendering</td><td class="id">RD</td><td style="text-align:right">4</td><td style="text-align:right">2</td><td style="text-align:right">1</td><td style="text-align:right"><strong>7</strong></td></tr>
+                <tr><td>Game asset ops</td><td class="id">GA</td><td style="text-align:right">4</td><td style="text-align:right">1</td><td style="text-align:right">0</td><td style="text-align:right"><strong>5</strong></td></tr>
+                <tr><td>Validation</td><td class="id">VL</td><td style="text-align:right">3</td><td style="text-align:right">1</td><td style="text-align:right">1</td><td style="text-align:right"><strong>5</strong></td></tr>
+                <tr><td>Interchange</td><td class="id">IO</td><td style="text-align:right">4</td><td style="text-align:right">1</td><td style="text-align:right">1</td><td style="text-align:right"><strong>6</strong></td></tr>
+                <tr><td>Non-functional</td><td class="id">NF</td><td style="text-align:right">10</td><td style="text-align:right">0</td><td style="text-align:right">0</td><td style="text-align:right"><strong>10</strong></td></tr>
+                <tr style="background:rgba(79,209,197,.07)"><td><strong>Total requirements</strong></td><td></td><td style="text-align:right"><strong>56</strong></td><td style="text-align:right"><strong>9</strong></td><td style="text-align:right"><strong>5</strong></td><td style="text-align:right"><strong>70</strong></td></tr>
+                <tr><td>Constraints (mandatory)</td><td class="id">CN</td><td colspan="4">7 — not prioritised; see constraints slide</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="tall" style="display:flex;flex-direction:column;gap:12px">
+            <div class="card">
+              <h3>Priority meanings</h3>
+              <p><span class="tag m">Must</span> required for the first usable release (v1).</p>
+              <p><span class="tag s">Should</span> expected for v1; may slip only with an explicit recorded decision.</p>
+              <p><span class="tag c">Could</span> stretch or post-v1 candidate.</p>
+            </div>
+            <div class="card">
+              <h3>Verification methods</h3>
+              <p><strong>T</strong> automated test · <strong>B</strong> benchmark · <strong>I</strong> inspection/demo · <strong>E</strong> zero-shot agent evaluation · <strong>R</strong> review/audit.</p>
+            </div>
+            <div class="card">
+              <h3>Provisional numbers</h3>
+              <p>Performance (NF-01, RD-05), memory (NF-02), learnability (NF-09) and UV overlap tolerance (MU-05) are provisional and confirmed or revised by the M0 spikes.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 15. AI requirements -->
+    <section class="slide" data-title="Requirements: Agent Interface (AI)">
+      <div class="kicker">04 · Requirements · AI</div>
+      <h2>Agent interface — AI-01 … AI-10</h2>
+      <p class="sub">The 8-tool contract, compactness, atomicity, error quality, transports, and progressive documentation.</p>
+      <div class="body tbl">
+        <table>
+          <thead><tr><th style="width:64px">ID</th><th style="width:76px">Priority</th><th>Requirement (summary — full acceptance criteria in requirements.md)</th></tr></thead>
+          <tbody>
+            <tr><td class="id">AI-01</td><td><span class="tag m">Must</span></td><td>Expose <strong>exactly eight tools</strong>: <span class="mono">create, read, update, delete, run, render, export, spec</span>; no other tool exposed.</td></tr>
+            <tr><td class="id">AI-02</td><td><span class="tag m">Must</span></td><td>Combined tool JSON schemas ≤ <strong>1,500 o200k tokens</strong> for all 8 definitions; budget enforced in CI.</td></tr>
+            <tr><td class="id">AI-03</td><td><span class="tag m">Must</span></td><td>Address all entities by stable string paths/names; no tool requires numeric vertex or face indices.</td></tr>
+            <tr><td class="id">AI-04</td><td><span class="tag m">Must</span></td><td>Mutating tools are <strong>atomic</strong>: syntax, evaluation, <span class="mono">expect</span>, or internal failure leaves the document unchanged.</td></tr>
+            <tr><td class="id">AI-05</td><td><span class="tag m">Must</span></td><td>Responses are compact observations: changed entities, key stats (tris, verts, bbox, materials), warnings, errors; clean success stays small.</td></tr>
+            <tr><td class="id">AI-06</td><td><span class="tag m">Must</span></td><td>Self-describing errors: line/column, expected vs found, nearest valid operation/argument (“did you mean”), relevant <span class="mono">spec</span> topic.</td></tr>
+            <tr><td class="id">AI-07</td><td><span class="tag m">Must</span></td><td>Every tool is available as a CLI subcommand (<span class="mono">hypr3d &lt;tool&gt; …</span>) through the same dispatcher and semantics as MCP.</td></tr>
+            <tr><td class="id">AI-08</td><td><span class="tag m">Must</span></td><td>Stateful stdio MCP server (<span class="mono">hypr3d mcp</span>, JSON-RPC 2.0; initialize, ping, tools/list, tools/call) with persistent document + renderer context.</td></tr>
+            <tr><td class="id">AI-09</td><td><span class="tag m">Must</span></td><td>Progressive documentation via <span class="mono">spec</span> topics; <span class="mono">SKILL.md</span> alone (≤ ~4k tokens) is sufficient for core zero-shot workflows.</td></tr>
+            <tr><td class="id">AI-10</td><td><span class="tag s">Should</span></td><td>Confine all file reads/writes to configured project roots (<span class="mono">--root</span> / environment); reject path traversal; document no-root behavior.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 16. LN requirements -->
+    <section class="slide" data-title="Requirements: Language (LN)">
+      <div class="kicker">04 · Requirements · LN</div>
+      <h2>Language — LN-01 … LN-10</h2>
+      <p class="sub">Hypr-Pipe syntax, units, session bindings, selection algebra, edits, modifiers, domain builtins, determinism, assertions, grammar.</p>
+      <div class="body tbl">
+        <table>
+          <thead><tr><th style="width:64px">ID</th><th style="width:76px">Priority</th><th>Requirement (summary — full acceptance criteria in requirements.md)</th></tr></thead>
+          <tbody>
+            <tr><td class="id">LN-01</td><td><span class="tag m">Must</span></td><td>Clean-room superset of Sculta-Pipe: variables, <span class="mono">def</span> macros, pipes, positional/keyword args, list literals, comprehensions, <span class="mono">if/else</span>, <span class="mono">range()</span>, comments.</td></tr>
+            <tr><td class="id">LN-02</td><td><span class="tag m">Must</span></td><td>Model in Z-up with metres default; support <span class="mono">units("mm"|"cm"|"m"|"in"|"ft")</span> and conversion on export.</td></tr>
+            <tr><td class="id">LN-03</td><td><span class="tag m">Must</span></td><td>Persist top-level scalar/entity bindings across calls in a session; names prefixed with <span class="mono">_</span> are call-local. Scripts save and re-run.</td></tr>
+            <tr><td class="id">LN-04</td><td><span class="tag m">Must</span></td><td>Selection algebra over faces/edges/vertices: predicates, set operators <span class="mono">&amp; | -</span>, navigation (<span class="mono">grow, loop, ring, similar</span>), <span class="mono">save</span>/recall.</td></tr>
+            <tr><td class="id">LN-05</td><td><span class="tag m">Must</span></td><td>Destructive edits: <span class="mono">extrude, inset, bevel, loopcut, bisect, bridge, spin, subdivide, weld, dissolve, separate, join, flip, recalc_normals</span>.</td></tr>
+            <tr><td class="id">LN-06</td><td><span class="tag m">Must</span></td><td>Non-destructive modifiers in uniform form <span class="mono">mod("type", args…)</span>; addressable by name for update, remove, reorder, apply.</td></tr>
+            <tr><td class="id">LN-07</td><td><span class="tag m">Must</span></td><td>Domain builtins: materials, UV, scene, and game ops (<span class="mono">lod, collision, triangulate, expect</span>); unknown name suggests nearest builtin.</td></tr>
+            <tr><td class="id">LN-08</td><td><span class="tag m">Must</span></td><td>Deterministic evaluation (same document + script → same geometry, ordering, diagnostics); documented limits with clear errors.</td></tr>
+            <tr><td class="id">LN-09</td><td><span class="tag s">Should</span></td><td><span class="mono">expect(condition, "message")</span> evaluated in the transaction; failure rolls back and reports measured values.</td></tr>
+            <tr><td class="id">LN-10</td><td><span class="tag s">Should</span></td><td><span class="mono">spec(topic: "grammar")</span> / <span class="mono">hypr3d spec grammar</span> emits a GBNF grammar constrained-decoding-compatible with the parser.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 17. MD requirements -->
+    <section class="slide" data-title="Requirements: Modeling &amp; Scene (MD)">
+      <div class="kicker">04 · Requirements · MD</div>
+      <h2>Modeling &amp; scene — MD-01 … MD-11</h2>
+      <p class="sub">Primitives through scene graph, modifiers, booleans, game-style geometry tolerance, sockets, history; curves/deformers deferred.</p>
+      <div class="body tbl">
+        <table>
+          <thead><tr><th style="width:64px">ID</th><th style="width:76px">Priority</th><th>Requirement (summary — full acceptance criteria in requirements.md)</th></tr></thead>
+          <tbody>
+            <tr><td class="id">MD-01</td><td><span class="tag m">Must</span></td><td>Primitives: box, plane, circle/polygon, cylinder, cone, sphere, icosphere, torus; dimensions, segments, <span class="mono">at</span>/<span class="mono">z0</span> placement.</td></tr>
+            <tr><td class="id">MD-02</td><td><span class="tag m">Must</span></td><td>2D profiles &amp; sweeps: <span class="mono">polyline/fillet2d, circle2d, rect2d, extrude2d, revolve, loft, sweep</span> (optional plane choice).</td></tr>
+            <tr><td class="id">MD-03</td><td><span class="tag m">Must</span></td><td>Transforms &amp; placement: <span class="mono">move, rot, scale, mirror, align</span> (min/center/max), <span class="mono">on, snap, align_z0</span>.</td></tr>
+            <tr><td class="id">MD-04</td><td><span class="tag m">Must</span></td><td>Direct mesh edits (LN-05) with selector targets; operations never silently corrupt topology and roll back on failure.</td></tr>
+            <tr><td class="id">MD-05</td><td><span class="tag m">Must</span></td><td>Non-destructive modifier stack: bevel, mirror, array, radial, solidify, subsurf, boolean, decimate, triangulate — ordered, named, toggleable, editable.</td></tr>
+            <tr><td class="id">MD-06</td><td><span class="tag m">Must</span></td><td>Booleans (<span class="mono">add, cut, intersect</span>) robust on closed solids via a proven library; open/degenerate operands fail or warn gracefully, never crash.</td></tr>
+            <tr><td class="id">MD-07</td><td><span class="tag m">Must</span></td><td>Game-style geometry: open surfaces, boundaries, ngons, disconnected shells, interpenetrating parts, non-manifold edges — reported as info/warning, not blocking.</td></tr>
+            <tr><td class="id">MD-08</td><td><span class="tag m">Must</span></td><td>Scene document: collections, objects, parenting/hierarchy, transforms, visibility, tags, linked instances, delete/reparent.</td></tr>
+            <tr><td class="id">MD-09</td><td><span class="tag m">Must</span></td><td>Pivots/origins and named socket/empty markers; sockets survive export as glTF nodes.</td></tr>
+            <tr><td class="id">MD-10</td><td><span class="tag m">Must</span></td><td>History/transactions: snapshot per mutating call plus <span class="mono">checkpoint, undo, redo, rollback, reset</span> through <span class="mono">run</span>.</td></tr>
+            <tr><td class="id">MD-11</td><td><span class="tag c">Could</span></td><td>Curve objects with bevel/sweep, simple deformers (bend, twist, taper), basic <span class="mono">text3d</span>. Post-v1 unless pulled in.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 18. MU + RD requirements -->
+    <section class="slide" data-title="Requirements: Materials, UV &amp; Rendering">
+      <div class="kicker">04 · Requirements · MU · RD</div>
+      <h2>Materials, UV &amp; rendering</h2>
+      <p class="sub">PBR material model, multi-material slots, normals/tangents, UV pipeline; preview modes, CPU fallback, optional Vulkan backend.</p>
+      <div class="body tbl">
+        <table>
+          <thead><tr><th style="width:64px">ID</th><th style="width:70px">Priority</th><th>Requirement (summary — full acceptance criteria in requirements.md)</th></tr></thead>
+          <tbody>
+            <tr><td class="id">MU-01</td><td><span class="tag m">Must</span></td><td>Principled PBR materials: base colour, metallic, roughness, emissive, alpha/transmission, normal/occlusion; PNG/JPEG textures; named registry.</td></tr>
+            <tr><td class="id">MU-02</td><td><span class="tag m">Must</span></td><td>Multiple material slots per mesh with per-face assignment by selector; report unassigned slots.</td></tr>
+            <tr><td class="id">MU-03</td><td><span class="tag m">Must</span></td><td>Flat and smooth shading, computed normals, MikkTSpace tangents when normal maps are present, optional vertex colours.</td></tr>
+            <tr><td class="id">MU-04</td><td><span class="tag m">Must</span></td><td>UV pipeline: mark seams by selector, unwrap, pack islands with margin, transform/scale UVs, multiple named UV channels (primary required).</td></tr>
+            <tr><td class="id">MU-05</td><td><span class="tag s">Should</span></td><td>UV quality metrics: texel density, coverage, out-of-range percentage, overlap percentage; <span class="mono">texel_density()</span> sets/checks a target.</td></tr>
+            <tr><td class="id">MU-06</td><td><span class="tag c">Could</span></td><td>Procedural materials (checker, noise, brick), lightmap UV channel, texture baking (AO, normal). Post-v1 candidates.</td></tr>
+            <tr><td class="id">RD-01</td><td><span class="tag m">Must</span></td><td><span class="mono">render</span> writes PNG previews: views quad/front/back/left/right/top/bottom/iso, target framing, ortho &amp; perspective, size, transparent background, multi-view sheets.</td></tr>
+            <tr><td class="id">RD-02</td><td><span class="tag m">Must</span></td><td>Diagnostic modes: <span class="mono">shaded, clay, wire, uv, normals, material_id, section</span>.</td></tr>
+            <tr><td class="id">RD-03</td><td><span class="tag m">Must</span></td><td>Backend interface + always-available built-in CPU rasterizer for diagnostics, fallback shaded output, deterministic golden tests; builds without Vulkan.</td></tr>
+            <tr><td class="id">RD-04</td><td><span class="tag m">Must</span></td><td>Optional offscreen Vulkan backend usable with VROOOM, Lavapipe, or hardware GPU ICD; automatic selection (hardware → VROOOM → rasterizer); schema never changes.</td></tr>
+            <tr><td class="id">RD-05</td><td><span class="tag s">Should</span></td><td>Persistent renderer context in MCP; warm targets (provisional): 512 px quad ≤ 300 ms, 1024 px ≤ 1.2 s on reference CPU for 150k tris; cold budget documented.</td></tr>
+            <tr><td class="id">RD-06</td><td><span class="tag s">Should</span></td><td>Studio/outdoor environment lighting presets, ground shadow, basic shadows and AO in shaded previews (Vulkan; approximated in fallback).</td></tr>
+            <tr><td class="id">RD-07</td><td><span class="tag c">Could</span></td><td>Turntable frame sequences; ray-query AO/normal baking via Vulkan. Post-v1 with performance caveats.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 19. GA + VL -->
+    <section class="slide" data-title="Requirements: Game Ops &amp; Validation">
+      <div class="kicker">04 · Requirements · GA · VL</div>
+      <h2>Game asset operations &amp; validation</h2>
+      <p class="sub">LODs, collision proxies, budgets, glTF-safe export; game-readiness checks with profiles and shared measurement rules.</p>
+      <div class="body tbl">
+        <table>
+          <thead><tr><th style="width:64px">ID</th><th style="width:70px">Priority</th><th>Requirement (summary — full acceptance criteria in requirements.md)</th></tr></thead>
+          <tbody>
+            <tr><td class="id">GA-01</td><td><span class="tag m">Must</span></td><td>Named LOD chains from ratios or target triangle counts, preserving UVs/materials; exposed in <span class="mono">read</span> and GLB export.</td></tr>
+            <tr><td class="id">GA-02</td><td><span class="tag m">Must</span></td><td>Collision proxies: box, convex hull, simplified mesh; named and selectable for export with or without the visual mesh.</td></tr>
+            <tr><td class="id">GA-03</td><td><span class="tag m">Must</span></td><td>Triangle/vertex-budget checks through <span class="mono">expect(…)</span> and validation profiles; failing assertion rolls back.</td></tr>
+            <tr><td class="id">GA-04</td><td><span class="tag m">Must</span></td><td>Export triangulation, correct winding/normal orientation, predictable n-gon handling; exported meshes pass a glTF validator.</td></tr>
+            <tr><td class="id">GA-05</td><td><span class="tag s">Should</span></td><td>Sockets/empties and pivots export as named glTF nodes with correct transforms; scene-level export of LODs and collisions.</td></tr>
+            <tr><td class="id">VL-01</td><td><span class="tag m">Must</span></td><td><span class="mono">read(checks: true)</span> returns a compact game-readiness report: entity, rule, severity, measured vs threshold, hint; clean scenes produce minimal/empty findings.</td></tr>
+            <tr><td class="id">VL-02</td><td><span class="tag m">Must</span></td><td>Checks: degenerate faces, NaN vertices, non-manifold/boundary edges (warning), winding, scale/pivot, missing UVs/normals/tangents, UV range, materials, budgets, LOD, collision, naming, cycles, empties, grounding.</td></tr>
+            <tr><td class="id">VL-03</td><td><span class="tag m">Must</span></td><td>Profiles <span class="mono">prop, vehicle, building, kit</span> with default thresholds and severities, overridable per call/document.</td></tr>
+            <tr><td class="id">VL-04</td><td><span class="tag s">Should</span></td><td>Measurements (bbox, dimensions, counts, volume where closed, area, material breakdown) and contact/interference analysis; assertions and lint share rule implementations.</td></tr>
+            <tr><td class="id">VL-05</td><td><span class="tag c">Could</span></td><td>Machine-readable JSON output mode for validation and measurements for CI integration.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 20. IO -->
+    <section class="slide" data-title="Requirements: Interchange (IO)">
+      <div class="kicker">04 · Requirements · IO</div>
+      <h2>Interchange — IO-01 … IO-06</h2>
+      <p class="sub">GLB-first with a validated pipeline; round-trip formats and a versioned native document; exotic formats deferred.</p>
+      <div class="body tbl">
+        <table>
+          <thead><tr><th style="width:64px">ID</th><th style="width:76px">Priority</th><th>Requirement (summary — full acceptance criteria in requirements.md)</th></tr></thead>
+          <tbody>
+            <tr><td class="id">IO-01</td><td><span class="tag m">Must</span></td><td>Export GLB (primary) and glTF with hierarchy, transforms, materials, embedded textures, UVs, normals, vertex colours, shared instances; options for triangulate, apply modifiers, unit scale, Y-up/Z-up.</td></tr>
+            <tr><td class="id">IO-02</td><td><span class="tag m">Must</span></td><td>Import GLB/glTF into the document as objects with hierarchy, materials, textures, UVs, normals; imported entities behave like created ones; unsupported features warned.</td></tr>
+            <tr><td class="id">IO-03</td><td><span class="tag m">Must</span></td><td>Export and import OBJ (materials/UVs); export STL (binary and ASCII); import/export PNG; image import for textures.</td></tr>
+            <tr><td class="id">IO-04</td><td><span class="tag m">Must</span></td><td>Save/load native document (<span class="mono">.hypr3d</span>) and scripts (<span class="mono">.hypr</span>) so a session resumes exactly; format is versioned with clear mismatch errors.</td></tr>
+            <tr><td class="id">IO-05</td><td><span class="tag s">Should</span></td><td>Atomic exports (temp + rename), create missing parent directories, multiple outputs per call, project-root confinement.</td></tr>
+            <tr><td class="id">IO-06</td><td><span class="tag c">Could</span></td><td>FBX, USD/USDZ, <span class="mono">.blend</span> via optional local Blender bridge, 3MF/DXF/SVG/STEP. Post-v1 candidates.</td></tr>
+          </tbody>
+        </table>
+        <div class="callout"><strong>Acceptance anchors:</strong> exported GLB passes the Khronos glTF Validator and round-trips (within documented tolerances), and loads in Godot plus one other engine/validator (IO-01, GA-04). FBX is deliberately not mandatory in v1; GLB is the canonical interchange format.</div>
+      </div>
+    </section>
+
+    <!-- 21. NF -->
+    <section class="slide" data-title="Requirements: Non-Functional (NF)">
+      <div class="kicker">04 · Requirements · NF</div>
+      <h2>Non-functional requirements — NF-01 … NF-10</h2>
+      <p class="sub">Performance, memory, determinism, reliability, portability, security, maintainability, build, agent learnability, licensing.</p>
+      <div class="body tbl">
+        <table>
+          <thead><tr><th style="width:64px">ID</th><th style="width:76px">Priority</th><th>Requirement (summary — full acceptance criteria in requirements.md)</th></tr></thead>
+          <tbody>
+            <tr><td class="id">NF-01</td><td><span class="tag m">Must</span></td><td>Interactive performance (provisional, reference Linux x86-64): op median ≤ 50 ms; 10k-statement script ≤ 1 s; 100k-tri GLB export ≤ 1 s; warm 512 px preview ≤ 300 ms; MCP overhead ≤ 10 ms; final after M0.</td></tr>
+            <tr><td class="id">NF-02</td><td><span class="tag m">Must</span></td><td>Memory: mid-size scene (≤ 500k tris, 256 MB textures) under 512 MB RSS; allocation guards return clean errors rather than crashing.</td></tr>
+            <tr><td class="id">NF-03</td><td><span class="tag m">Must</span></td><td>Determinism: identical geometry, ordering, IDs, validation output and export bytes; fallback renders byte-identical; Vulkan tolerance-checked; no randomized iteration in observable outputs.</td></tr>
+            <tr><td class="id">NF-04</td><td><span class="tag m">Must</span></td><td>Reliability: malformed scripts/meshes, runaway loops, internal errors never crash; errors reported and state rolled back; fuzz corpus + ASan/UBSan clean in CI.</td></tr>
+            <tr><td class="id">NF-05</td><td><span class="tag m">Must</span></td><td>Portability: Linux x86-64 primary; Linux ARM64 builds/runs; Windows and macOS build and run with the CPU rasterizer; platform-specific code isolated.</td></tr>
+            <tr><td class="id">NF-06</td><td><span class="tag m">Must</span></td><td>Security: sandboxed script runtime with no host execution; root-confined IO; resource limits; schema validation of all MCP inputs before execution.</td></tr>
+            <tr><td class="id">NF-07</td><td><span class="tag m">Must</span></td><td>Maintainability: modular libraries, documented public headers, warning-clean build, unit + script snapshot + golden-image + integration tests, CI with sanitizer job.</td></tr>
+            <tr><td class="id">NF-08</td><td><span class="tag m">Must</span></td><td>Build: CMake ≥ 3.20 with presets, pinned/vendored dependencies, debug + release, tests optional, optional Vulkan (<span class="mono">HYPR3D_ENABLE_VULKAN</span>), no Rust needed by default; clean build and ctest in under 5 minutes.</td></tr>
+            <tr><td class="id">NF-09</td><td><span class="tag m">Must</span></td><td>Agent learnability: <span class="mono">SKILL.md</span> ≤ ~4k tokens; zero-shot evaluation (only SKILL.md + 8 tools) ≥ 80% pass@1 on baseline tasks with median ≤ 8 tool calls; results published.</td></tr>
+            <tr><td class="id">NF-10</td><td><span class="tag m">Must</span></td><td>Licensing: permissive project license (MIT or Apache-2.0), clean-room wrt Sculta (GPL-3.0), third-party licence inventory (NOTICE), no copied docs/code/assets.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 22. Constraints -->
+    <section class="slide" data-title="Constraints (CN)">
+      <div class="kicker">04 · Requirements · CN</div>
+      <h2>Constraints — CN-01 … CN-07</h2>
+      <p class="sub">Mandatory project constraints, not prioritised. They encode the non-negotiable product and legal boundaries.</p>
+      <div class="body">
+        <div class="tbl">
+          <table>
+            <thead><tr><th style="width:64px">ID</th><th style="width:320px">Constraint</th><th>Consequence / verification</th></tr></thead>
+            <tbody>
+              <tr><td class="id">CN-01</td><td>Implementation language is <strong>C++20</strong> with CMake; the existing C++17 scaffold is upgraded.</td><td><span class="mono">CXX_STANDARD 20</span>; <span class="mono">-Wall -Wextra -Wpedantic</span>; CI builds with GCC and Clang.</td></tr>
+              <tr><td class="id">CN-02</td><td>The agent tool surface is hard-capped at <strong>8 tools</strong>.</td><td>New capability must fit existing tool arguments/descriptions or the language; CI checks <span class="mono">tools/list</span> length.</td></tr>
+              <tr><td class="id">CN-03</td><td><strong>Headless and CPU-first:</strong> no GPU is required to build, evaluate, render, or export.</td><td>Vulkan optional; CI runs a Vulkan-disabled build and full test suite.</td></tr>
+              <tr><td class="id">CN-04</td><td><strong>VROOOM is experimental</strong> (v0.5, Linux/Android, not Khronos-conformant at baseline) and Apache-2.0; optional, pinned to a known version, never required.</td><td>Feature flag and automatic fallback; spike S1 records results in docs.</td></tr>
+              <tr><td class="id">CN-05</td><td><strong>Clean-room wrt Sculta (GPL-3.0):</strong> reuse public ideas/compatibility only, never code, documentation text, or assets.</td><td>Provenance review; no Sculta source/docs copied into the repo.</td></tr>
+              <tr><td class="id">CN-06</td><td>One executable <span class="mono">hypr3d</span> with CLI subcommands plus <span class="mono">hypr3d mcp</span>; no separate required server binary.</td><td>Packaging test installs a single binary and runs CLI and MCP.</td></tr>
+              <tr><td class="id">CN-07</td><td>Documentation is offline and in-repo; the specification deck is a self-contained HTML file with no external network dependencies.</td><td>Open deck with network disabled; no external fonts/scripts/styles.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout warn"><strong>Key assumptions:</strong> reference machine Linux x86-64 (modern 8-core CPU, 16 GB RAM, no GPU required) · dependencies chosen in M0 are permissively licensed and actively maintained · game-engine validation targets Godot and at least one of Unity/Unreal/glTF-validator confirmed in M0.</div>
+      </div>
+    </section>
+
+    <!-- 23. Viability summary -->
+    <section class="slide" data-title="Viability: Summary">
+      <div class="kicker">04 · Viability</div>
+      <h2>Viability analysis — summary</h2>
+      <p class="sub">Every requirement judged on technical feasibility, specification clarity, dependency risk, and scope cost relative to v1.</p>
+      <div class="body">
+        <div class="split">
+          <div class="tall">
+            <table>
+              <thead><tr><th>Group</th><th style="text-align:right">Viable</th><th style="text-align:right">Conditional</th><th style="text-align:right">Spike</th><th style="text-align:right">Deferred</th><th style="text-align:right">Total</th></tr></thead>
+              <tbody>
+                <tr><td>AI — Agent interface</td><td style="text-align:right">8</td><td style="text-align:right">2</td><td style="text-align:right">0</td><td style="text-align:right">0</td><td style="text-align:right">10</td></tr>
+                <tr><td>LN — Language</td><td style="text-align:right">7</td><td style="text-align:right">2</td><td style="text-align:right">1</td><td style="text-align:right">0</td><td style="text-align:right">10</td></tr>
+                <tr><td>MD — Modeling &amp; scene</td><td style="text-align:right">6</td><td style="text-align:right">4</td><td style="text-align:right">0</td><td style="text-align:right">1</td><td style="text-align:right">11</td></tr>
+                <tr><td>MU — Materials &amp; UV</td><td style="text-align:right">3</td><td style="text-align:right">2</td><td style="text-align:right">0</td><td style="text-align:right">1</td><td style="text-align:right">6</td></tr>
+                <tr><td>RD — Rendering</td><td style="text-align:right">3</td><td style="text-align:right">1</td><td style="text-align:right">2</td><td style="text-align:right">1</td><td style="text-align:right">7</td></tr>
+                <tr><td>GA — Game ops</td><td style="text-align:right">4</td><td style="text-align:right">1</td><td style="text-align:right">0</td><td style="text-align:right">0</td><td style="text-align:right">5</td></tr>
+                <tr><td>VL — Validation</td><td style="text-align:right">3</td><td style="text-align:right">1</td><td style="text-align:right">0</td><td style="text-align:right">1</td><td style="text-align:right">5</td></tr>
+                <tr><td>IO — Interchange</td><td style="text-align:right">5</td><td style="text-align:right">0</td><td style="text-align:right">0</td><td style="text-align:right">1</td><td style="text-align:right">6</td></tr>
+                <tr><td>NF — Non-functional</td><td style="text-align:right">6</td><td style="text-align:right">2</td><td style="text-align:right">2</td><td style="text-align:right">0</td><td style="text-align:right">10</td></tr>
+                <tr style="background:rgba(79,209,197,.07)"><td><strong>Total</strong></td><td style="text-align:right"><strong>45</strong></td><td style="text-align:right"><strong>15</strong></td><td style="text-align:right"><strong>5</strong></td><td style="text-align:right"><strong>5</strong></td><td style="text-align:right"><strong>70</strong></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="tall" style="display:flex;flex-direction:column;gap:12px">
+            <div class="card"><h3>Verdict legend</h3>
+              <p><span class="tag v">Viable</span> achievable with known techniques/libraries; testable as written.</p>
+              <p><span class="tag cond">Conditional</span> achievable with a stated condition, narrowed scope, or risk mitigation to track.</p>
+              <p><span class="tag sp">Spike</span> blocked on a time-boxed investigation/benchmark before the target or default is fixed.</p>
+              <p><span class="tag def">Deferred</span> intentionally not required for v1.</p>
+            </div>
+            <div class="card"><h3>Overall</h3><p><strong>Viable with scope discipline.</strong> 86% of requirements are Viable or Conditional; all 56 Must requirements are viable or viable-with-conditions. The 5 Spikes are investigations, not known blockers.</p></div>
+            <div class="card"><h3>Constraints</h3><p>CN-01 … CN-07 are all accepted and enforceable. CN-04 (VROOOM optional) and CN-05 (clean-room) are the two most important guardrails.</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 24. Conditional items -->
+    <section class="slide" data-title="Viability: Conditional Items">
+      <div class="kicker">04 · Viability</div>
+      <h2>Conditional requirements — the 15 items to watch</h2>
+      <p class="sub">Each is achievable, but only with the stated condition or mitigation. These become explicit design/test obligations.</p>
+      <div class="body">
+        <div class="cols c3 gap12">
+          <div class="card">
+            <h3>Interface &amp; language</h3>
+            <div class="vlist">
+              <div class="vrow"><span class="id">AI-03</span><span class="tx">Define deterministic rename/reparent rules: auto-update references or refuse when ambiguous; cycle tests.</span></div>
+              <div class="vrow"><span class="id">AI-09</span><span class="tx">≤4k-token SKILL.md and zero-shot targets must be proven by the evaluation harness; iterate from real agent runs.</span></div>
+              <div class="vrow"><span class="id">LN-04</span><span class="tx">Define selector semantics for boundaries, non-manifold edges and zero-area faces with fixtures before kernel work.</span></div>
+              <div class="vrow"><span class="id">LN-05</span><span class="tx">Phase the edit list; establish half-edge invariants + fuzz tests first; loopcut/bridge/bisect/bevel junctions are hardest.</span></div>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Modeling, materials, rendering</h3>
+            <div class="vlist">
+              <div class="vrow"><span class="id">MD-02</span><span class="tx">Loft/sweep needs robust parametrization and skip/cap policy; start with 2D profiles + known-good rails, document failure modes.</span></div>
+              <div class="vrow"><span class="id">MD-04</span><span class="tx">Same kernel risk as LN-05; selectors and edits need invariant checks and rollback on degenerate output.</span></div>
+              <div class="vrow"><span class="id">MD-06</span><span class="tx">Use a proven boolean library (<span class="mono">manifold</span>, Apache-2.0); guarantee closed manifold operands; graceful failure/warning otherwise; spike coplanar/ngon.</span></div>
+              <div class="vrow"><span class="id">MD-10</span><span class="tx">Copy-on-write/structural sharing or per-entity dirty snapshots; benchmark snapshot cost in NF-01.</span></div>
+              <div class="vrow"><span class="id">MU-04</span><span class="tx">Integrate a proven unwrapper (<span class="mono">xatlas</span>, MIT); validate coverage/distortion on box, cylinder, car panel, wall fixtures.</span></div>
+              <div class="vrow"><span class="id">MU-05</span><span class="tx">UV overlap is approximate and O(area); define grid resolution/tolerance and keep it a Should.</span></div>
+              <div class="vrow"><span class="id">RD-06</span><span class="tx">Keep lighting presets small; expensive passes (shadows/AO) optional and disableable on CPU Vulkan.</span></div>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Quality, validation, non-functional</h3>
+            <div class="vlist">
+              <div class="vrow"><span class="id">GA-01</span><span class="tx">LOD decimation quality with UV preservation (<span class="mono">meshoptimizer</span> MIT / QEM); fixture-based quality checks, not only triangle counts.</span></div>
+              <div class="vrow"><span class="id">VL-04</span><span class="tx">Contact/interference needs BVH triangle-triangle tests with tolerance semantics (touching vs intersecting) to avoid coplanar false positives.</span></div>
+              <div class="vrow"><span class="id">NF-03</span><span class="tx">Determinism is a discipline: ordered containers, stable sort, no pointer-order serialization; fallback renders byte-exact, Vulkan tolerance-checked.</span></div>
+              <div class="vrow"><span class="id">NF-05</span><span class="tx">Windows/macOS support best-effort; keep platform-specific code only in file/process/Vulkan-loader layers.</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 25. Spikes + deferred -->
+    <section class="slide" data-title="Viability: Spikes &amp; Deferred">
+      <div class="kicker">04 · Viability</div>
+      <h2>Required spikes &amp; deferred items</h2>
+      <p class="sub">Five time-boxed investigations must complete before M1 commitments are frozen. Five Could requirements are intentionally deferred.</p>
+      <div class="body">
+        <div class="split">
+          <div class="tall">
+            <div class="card" style="height:100%">
+              <h3>Spikes (5)</h3>
+              <table>
+                <thead><tr><th style="width:54px">ID</th><th>Question</th><th style="width:160px">Output</th><th style="width:70px">Box</th></tr></thead>
+                <tbody>
+                  <tr><td class="id">S1</td><td>Renderer bake-off: VROOOM vs Lavapipe vs built-in rasterizer — cold/warm time, RSS, quality, headless setup, stability on 150k-tri fixture.</td><td>Benchmark table; default backend decision; final RD-05/NF-01 targets.</td><td>2–3 days</td></tr>
+                  <tr><td class="id">S2</td><td>Geometry libraries: <span class="mono">manifold</span> booleans on game-like solids; <span class="mono">xatlas</span> unwrap; <span class="mono">meshoptimizer</span>/QEM decimation UV preservation; licences.</td><td>Integration notes + prototype results.</td><td>2–3 days</td></tr>
+                  <tr><td class="id">S3</td><td>Kernel prototype: half-edge mesh + 3 selectors + extrude/inset/bevel/subdivide on box, cylinder, open plane with invariants.</td><td>Feasibility evidence + invariant test suite seed.</td><td>3–5 days</td></tr>
+                  <tr><td class="id">S4</td><td>Agent eval harness: can an agent build a simple wall module from a draft SKILL.md with 8 stub tools? Tokens/tool calls.</td><td>Baseline evals; SKILL.md v0 findings.</td><td>1–2 days</td></tr>
+                  <tr><td class="id">S5</td><td>glTF round trip: write hierarchy + materials + texture GLB; Khronos validator; Godot import; hypr3d re-import.</td><td>Validated pipeline choice (tinygltf vs cgltf vs custom).</td><td>1–2 days</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div class="tall" style="display:flex;flex-direction:column;gap:12px">
+            <div class="card">
+              <h3>Deferred (5 Could items)</h3>
+              <div class="vlist">
+                <div class="vrow"><span class="id">MD-11</span><span class="tx">Curves/deformers/text3d — keep M1/M2 focused.</span></div>
+                <div class="vrow"><span class="id">MU-06</span><span class="tx">Procedural textures, lightmap UVs, baking — large scope, no v1 blocker.</span></div>
+                <div class="vrow"><span class="id">RD-07</span><span class="tx">Turntables and ray-query baking — VROOOM RT immature; CPU slow.</span></div>
+                <div class="vrow"><span class="id">VL-05</span><span class="tx">JSON output — trivial later; limit schema surface for now.</span></div>
+                <div class="vrow"><span class="id">IO-06</span><span class="tx">FBX/USD/Blender bridge/CAD — legally/technically costly; revisit post-v1.</span></div>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Specification quality notes (tighten in v0.2)</h3>
+              <ul>
+                <li><strong>Numbers:</strong> lock performance, memory, learnability and UV-overlap tolerances after benchmarks.</li>
+                <li><strong>Language limits:</strong> one table for statement/face/list/macro/memory/time limits.</li>
+                <li><strong>Selector &amp; boolean contracts:</strong> boundary/non-manifold/degenerate behavior; guaranteed manifold operands.</li>
+                <li><strong>Rename/reparent, observation fields, profile thresholds, compatibility table</strong> vs Sculta-Pipe.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 26. Risk register -->
+    <section class="slide" data-title="Risk Register">
+      <div class="kicker">04 · Viability</div>
+      <h2>Risk register — R1 … R12</h2>
+      <p class="sub">Top product and engineering risks with likelihood, impact, and mitigation/trigger.</p>
+      <div class="body tbl">
+        <table>
+          <thead><tr><th style="width:44px">ID</th><th style="width:360px">Risk</th><th style="width:78px">Likelihood</th><th style="width:66px">Impact</th><th>Mitigation / trigger</th></tr></thead>
+          <tbody>
+            <tr><td class="id">R1</td><td>Scope creep toward “full Blender”</td><td class="red">High</td><td class="red">High</td><td>Enforce non-goals and MoSCoW; every new idea becomes a Could; ship M1 vertical slice before breadth.</td></tr>
+            <tr><td class="id">R2</td><td>VROOOM immaturity (bugs, conformance gaps, API change)</td><td class="amber">Medium</td><td class="red">High</td><td>Backend abstraction + automatic fallback; pin version; spike S1; never block core features on Vulkan.</td></tr>
+            <tr><td class="id">R3</td><td>Mesh kernel complexity (bevel/loopcut/booleans/selectors on messy meshes)</td><td class="red">High</td><td class="red">High</td><td>Half-edge invariants + fuzz tests first; proven libraries for booleans/UV/decimation; phase op list; tolerate open meshes.</td></tr>
+            <tr><td class="id">R4</td><td>UV unwrap quality/performance</td><td class="amber">Medium</td><td class="amber">Medium</td><td>Use xatlas; fixture-based coverage/overlap tests; expose seam control in language.</td></tr>
+            <tr><td class="id">R5</td><td>C++ development velocity slower than planned</td><td class="amber">Medium</td><td class="amber">Medium</td><td>Small modules, few dependencies, vertical slice early; avoid premature optimization; formatting/tidy + tests.</td></tr>
+            <tr><td class="id">R6</td><td>Agent confusion / poor zero-shot performance</td><td class="amber">Medium</td><td class="red">High</td><td>Spec-first + SKILL.md token budget; error-message suggestions; continuous agent eval (NF-09); tool-schema lint.</td></tr>
+            <tr><td class="id">R7</td><td>Performance targets missed (Vulkan startup, snapshots, UV)</td><td class="amber">Medium</td><td class="amber">Medium</td><td>Measure in M0/M1; keep persistent server; copy-on-write snapshots; revise provisional targets visibly.</td></tr>
+            <tr><td class="id">R8</td><td>Determinism broken by hash maps/threading</td><td class="amber">Medium</td><td class="amber">Medium</td><td>Ordered containers for observable outputs; sorted serialization; CI hash tests across runs/threads.</td></tr>
+            <tr><td class="id">R9</td><td>GPL contamination from Sculta/reference material</td><td class="green">Low</td><td class="red">High</td><td>Clean-room rule CN-05; no copying code/docs/assets; provenance checklist in PRs.</td></tr>
+            <tr><td class="id">R10</td><td>Tool schema bloat erodes G1</td><td class="amber">Medium</td><td class="amber">Medium</td><td>CI token budget (AI-02); new capability goes into language or existing tool fields; spec for docs.</td></tr>
+            <tr><td class="id">R11</td><td>glTF export incompatibilities with engines</td><td class="amber">Medium</td><td class="amber">Medium</td><td>Khronos validator in CI; round-trip tests; real Godot/Unity import smoke tests.</td></tr>
+            <tr><td class="id">R12</td><td>FBX demand from users</td><td class="amber">Medium</td><td class="green">Low</td><td>Document GLB-first; optional Blender bridge or FBX as post-v1 Could (IO-06).</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 27. Roadmap -->
+    <section class="slide" data-title="Roadmap: Milestones M0–M3">
+      <div class="kicker">04 · Viability</div>
+      <h2>Proposed roadmap — M0 … M3</h2>
+      <p class="sub">Spike-first, vertical-slice-first. Each milestone ends with demonstrable evidence, not just code.</p>
+      <div class="body">
+        <div class="cols c4">
+          <div class="card tall">
+            <h3>M0 · De-risk</h3>
+            <ul>
+              <li>Resolve open decisions D1–D7 (at least D1–D3).</li>
+              <li>Run spikes S1–S5; record outcomes next to viability analysis.</li>
+              <li>Select libraries and licences (manifold, xatlas, meshoptimizer, cgltf/tinygltf, stb_image).</li>
+              <li>Freeze language spec v0.1, 8 tool schemas, SKILL.md draft.</li>
+            </ul>
+            <p class="note">Exit: benchmark table, updated targets, signed-off spec v0.2.</p>
+          </div>
+          <div class="card tall">
+            <h3>M1 · Vertical slice</h3>
+            <ul>
+              <li>Document + half-edge mesh; primitives; extrude/inset/bevel/subdivide.</li>
+              <li>Material + UV basics; CPU rasterizer preview modes.</li>
+              <li>GLB export validated by Khronos validator + Godot import.</li>
+              <li>8 tools over MCP + CLI; snapshots/rollback; test harness in CI.</li>
+            </ul>
+            <p class="note">Exit: one script builds, previews, validates, exports a wall module end-to-end.</p>
+          </div>
+          <div class="card tall">
+            <h3>M2 · Game breadth</h3>
+            <ul>
+              <li>Modifier stack completion; booleans via library; selection algebra breadth.</li>
+              <li>UV unwrap/pack + metrics; textures and PBR materials.</li>
+              <li>LOD, collision, validation profiles and measurements.</li>
+              <li>Vulkan backend integration + auto selection; OBJ/STL/native IO.</li>
+              <li>Agent evaluation harness; tighten SKILL.md and errors.</li>
+            </ul>
+            <p class="note">Exit: mid-size fixture assets pass game checks and export to engines.</p>
+          </div>
+          <div class="card tall">
+            <h3>M3 · Hardening &amp; v1</h3>
+            <ul>
+              <li>Fuzz + sanitizers clean; determinism hash tests.</li>
+              <li>Performance/memory targets locked and met; build &lt; 5 min.</li>
+              <li>Zero-shot agent evaluation ≥ 80% pass@1, median ≤ 8 calls.</li>
+              <li>Docs, licence inventory, packaging single binary; v1 release.</li>
+            </ul>
+            <p class="note">Exit: v1 acceptance from requirements baseline.</p>
+          </div>
+        </div>
+        <div class="callout"><strong>Immediate next steps:</strong> 1) decide D1–D3 · 2) execute spikes S1–S5 with recorded outcomes · 3) freeze language spec v0.1 + 8 tool schemas + SKILL.md draft · 4) start M1 vertical slice.</div>
+      </div>
+    </section>
+
+    <!-- 28. Open decisions -->
+    <section class="slide" data-title="Open Decisions D1–D7">
+      <div class="kicker">04 · Viability</div>
+      <h2>Open decisions — D1 … D7</h2>
+      <p class="sub">Owner-level choices to resolve before M1 commitments are frozen. Recommendations are proposals for review, not final decisions.</p>
+      <div class="body tbl">
+        <table>
+          <thead><tr><th style="width:44px">ID</th><th style="width:190px">Decision</th><th style="width:210px">Options</th><th>Recommendation</th><th style="width:160px">Blocks</th></tr></thead>
+          <tbody>
+            <tr><td class="id">D1</td><td>Project license</td><td>MIT / Apache-2.0</td><td><strong>Apache-2.0</strong> (explicit patent grant; compatible with VROOOM/libs) or MIT for simplicity</td><td>NF-10, repo setup</td></tr>
+            <tr><td class="id">D2</td><td>Role of Vulkan / VROOOM</td><td>Default PBR backend vs optional high-quality backend</td><td><strong>Optional backend with <span class="mono">auto</span> selection</strong>; rasterizer always works; confirm default after spike S1</td><td>RD-03/04/05, M1</td></tr>
+            <tr><td class="id">D3</td><td>Texture baking (AO / normal) in v1</td><td>Include / defer</td><td><strong>Defer</strong> to post-v1; keep MU-06 as Could</td><td>MU-06, RD-07</td></tr>
+            <tr><td class="id">D4</td><td>FBX support</td><td>v1 / post-v1 via bridge</td><td><strong>Post-v1</strong>; GLB first; optional Blender bridge if demanded</td><td>IO-06</td></tr>
+            <tr><td class="id">D5</td><td>Platform support</td><td>Linux only / Linux + best-effort Windows/macOS</td><td><strong>Linux x86-64 primary; fallback builds elsewhere</strong></td><td>NF-05, CI budget</td></tr>
+            <tr><td class="id">D6</td><td>Sculta script compatibility</td><td>None / documented differences / near-drop-in</td><td><strong>Superset syntax with documented differences</strong>; not guaranteed bug-for-bug compatibility</td><td>LN-01</td></tr>
+            <tr><td class="id">D7</td><td><span class="mono">Should</span> items slipping</td><td>Fixed v1 / allow slip</td><td><strong>Allow Should items to slip</strong> to post-v1 with a recorded decision; <span class="mono">Must</span> never slips silently</td><td>Release plan</td></tr>
+          </tbody>
+        </table>
+        <div class="callout warn"><strong>Minimum decisions needed to start M1:</strong> D1 (license), D2 (Vulkan optional/auto), D3 (baking deferred), D6 (compatibility stance). D4, D5, D7 can follow during M0.</div>
+      </div>
+    </section>
+
+    <!-- 29. Glossary & docs -->
+    <section class="slide" data-title="Glossary &amp; Document Map">
+      <div class="kicker">Appendix</div>
+      <h2>Glossary &amp; document map</h2>
+      <p class="sub">Shared vocabulary and where each concern lives in the repository.</p>
+      <div class="body">
+        <div class="split">
+          <div class="card tall">
+            <h3>Glossary</h3>
+            <div class="glossary">
+              <div class="gl"><b>Hypr-Pipe</b><span>Clean-room superset of Sculta-Pipe: pipes, defs, comprehensions, selection algebra, modifiers, domain builtins.</span></div>
+              <div class="gl"><b>Game-valid</b><span>Geometry policy that accepts open, overlapping, ngon and non-manifold meshes; manifold is reported as a warning, not a gate.</span></div>
+              <div class="gl"><b>mod(...)</b><span>Uniform non-destructive modifier application; named, ordered, toggleable entries in a modifier stack.</span></div>
+              <div class="gl"><b>Selection algebra</b><span>Predicates, set operators, navigation and save/recall used to target faces, edges and vertices by meaning, not indices.</span></div>
+              <div class="gl"><b>SKILL.md</b><span>Compact agent quick-start (≤ ~4k tokens) that, with the 8 tools, is sufficient for core zero-shot workflows.</span></div>
+              <div class="gl"><b>spec topic</b><span>Lazy-loaded documentation returned by the <span class="mono">spec</span> tool (language, selectors, modifiers, materials, uv, game, render, io, limits, stdlib, grammar).</span></div>
+              <div class="gl"><b>Profile</b><span>Named validation threshold/severity set: prop, vehicle, building, kit; overridable per call/document.</span></div>
+              <div class="gl"><b>VROOOM</b><span>Experimental Rust software Vulkan 1.4 ICD (v0.5, Linux/Android, non-conformant, Apache-2.0) used optionally as a Vulkan driver.</span></div>
+              <div class="gl"><b>ICD</b><span>Installable Client Driver — a Vulkan driver library discovered through the Vulkan loader via <span class="mono">VK_DRIVER_FILES</span> / <span class="mono">VK_ICD_FILENAMES</span>.</span></div>
+              <div class="gl"><b>.hypr3d / .hypr</b><span>Versioned native scene document and script file formats.</span></div>
+            </div>
+          </div>
+          <div class="tall" style="display:flex;flex-direction:column;gap:12px">
+            <div class="card">
+              <h3>Document map</h3>
+              <ul>
+                <li><span class="mono">docs/README.md</span> — hub, status, reading order</li>
+                <li><span class="mono">docs/baseline/project-charter.md</span> — vision, goals, scope, success criteria</li>
+                <li><span class="mono">docs/baseline/architecture-overview.md</span> — modules, data model, rendering plan</li>
+                <li><span class="mono">docs/baseline/glossary.md</span> — full glossary</li>
+                <li><span class="mono">docs/requirements/requirements.md</span> — 70 requirements + 7 constraints with acceptance criteria</li>
+                <li><span class="mono">docs/requirements/viability-analysis.md</span> — verdicts, risks, spikes, decisions, quality notes</li>
+                <li><span class="mono">docs/software-specification.html</span> — this deck (alias: <span class="mono">docs/software specification deocument.html</span>)</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Reading the deck</h3>
+              <p><span class="mono">←/→</span> or <span class="mono">Space</span> navigate · <span class="mono">Home/End</span> jump · <span class="mono">O</span> overview · <span class="mono">F</span> fullscreen · print to PDF while landscape. Fully offline, no external assets.</p>
+              <p class="note">Baseline v0.1 · 2026-12-27 · Prepared for review. Numbers marked provisional are locked after M0.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</div>
+
+<div id="chrome">
+  <span class="hint">← → navigate · O overview · F fullscreen</span>
+  <span id="spacer"></span>
+  <span id="counter">1 / 29</span>
+  <button class="ui" id="btnPrev" aria-label="Previous slide">← Prev</button>
+  <button class="ui" id="btnNext" aria-label="Next slide">Next →</button>
+  <button class="ui" id="btnOverview" aria-label="Toggle slide overview">Overview (O)</button>
+  <button class="ui" id="btnFull" aria-label="Toggle fullscreen">Fullscreen (F)</button>
+</div>
+
+<div id="overview" aria-hidden="true">
+  <h2>Slide overview</h2>
+  <div class="osub">Click a slide to jump. Press O or Esc to close.</div>
+  <div class="ov-grid" id="ovGrid"></div>
+</div>
+
+<script>
+(function(){
+  var stage = document.getElementById('stage');
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  var total = slides.length;
+  var idx = 0;
+  var bar = document.getElementById('bar');
+  var counter = document.getElementById('counter');
+  var ov = document.getElementById('overview');
+  var ovGrid = document.getElementById('ovGrid');
+  var ovOpen = false;
+
+  function parseHash(){
+    var m = /^#s(\d+)$/.exec(location.hash || '');
+    if (!m) return 0;
+    return Math.max(0, Math.min(total - 1, parseInt(m[1], 10) - 1));
+  }
+
+  slides.forEach(function(s, i){
+    var b = document.createElement('button');
+    b.className = 'ov-card';
+    b.type = 'button';
+    var n = document.createElement('span'); n.className = 'n'; n.textContent = String(i + 1).padStart(2, '0');
+    var t = document.createElement('span'); t.className = 't'; t.textContent = s.dataset.title || ('Slide ' + (i + 1));
+    b.appendChild(n); b.appendChild(t);
+    b.addEventListener('click', function(){ show(i); closeOverview(); });
+    ovGrid.appendChild(b);
+  });
+  var ovCards = Array.prototype.slice.call(ovGrid.children);
+
+  function show(n, updateHash){
+    idx = ((n % total) + total) % total;
+    slides.forEach(function(s, i){ s.classList.toggle('active', i === idx); });
+    ovCards.forEach(function(c, i){ c.classList.toggle('current', i === idx); });
+    counter.textContent = (idx + 1) + ' / ' + total;
+    bar.style.width = (((idx + 1) / total) * 100) + '%';
+    if (updateHash !== false) {
+      try { history.replaceState(null, '', '#s' + (idx + 1)); } catch (e) {}
+    }
+  }
+  function next(){ show(idx + 1); }
+  function prev(){ show(idx - 1); }
+  function openOverview(){ ovOpen = true; ov.classList.add('open'); ov.setAttribute('aria-hidden','false'); }
+  function closeOverview(){ ovOpen = false; ov.classList.remove('open'); ov.setAttribute('aria-hidden','true'); }
+  function toggleOverview(){ if (ovOpen) closeOverview(); else openOverview(); }
+  function toggleFull(){
+    if (!document.fullscreenElement) {
+      if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function(){});
+    } else if (document.exitFullscreen) { document.exitFullscreen().catch(function(){}); }
+  }
+
+  function fit(){
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var s = Math.min(vw / 1280, vh / 720);
+    stage.style.transform = 'translate(-50%,-50%) scale(' + s + ')';
+  }
+  window.addEventListener('resize', fit);
+
+  document.addEventListener('keydown', function(e){
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); next(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); prev(); }
+    else if (e.key === 'Home') { e.preventDefault(); show(0); }
+    else if (e.key === 'End') { e.preventDefault(); show(total - 1); }
+    else if (e.key === 'o' || e.key === 'O') { e.preventDefault(); toggleOverview(); }
+    else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFull(); }
+    else if (e.key === 'Escape' && ovOpen) { closeOverview(); }
+  });
+
+  document.getElementById('btnPrev').addEventListener('click', prev);
+  document.getElementById('btnNext').addEventListener('click', next);
+  document.getElementById('btnOverview').addEventListener('click', toggleOverview);
+  document.getElementById('btnFull').addEventListener('click', toggleFull);
+
+  var tx = null, ty = null;
+  document.addEventListener('touchstart', function(e){
+    if (e.touches.length === 1) { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }
+  }, {passive:true});
+  document.addEventListener('touchend', function(e){
+    if (tx === null || !e.changedTouches.length) return;
+    var dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty;
+    tx = null; ty = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) { if (dx < 0) next(); else prev(); }
+  }, {passive:true});
+
+  window.addEventListener('hashchange', function(){ var n = parseHash(); if (n !== idx) show(n, false); });
+
+  fit();
+  show(parseHash(), false);
+})();
+</script>
+</body>
+</html>

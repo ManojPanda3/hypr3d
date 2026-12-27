@@ -1,0 +1,86 @@
+{
+  "version": 3,
+  "writtenAt": 1798377322364,
+  "workflowSchema": "exact-task-v1",
+  "toolAggregates": {
+    "execute": {
+      "tool": "execute",
+      "count": 2,
+      "successCount": 2,
+      "failureCount": 0,
+      "totalDuration": 76
+    },
+    "read": {
+      "tool": "read",
+      "count": 3,
+      "successCount": 3,
+      "failureCount": 0,
+      "totalDuration": 131
+    },
+    "shell": {
+      "tool": "shell",
+      "count": 7,
+      "successCount": 7,
+      "failureCount": 0,
+      "totalDuration": 2819
+    },
+    "write": {
+      "tool": "write",
+      "count": 4,
+      "successCount": 4,
+      "failureCount": 0,
+      "totalDuration": 90
+    }
+  },
+  "activeAgent": {
+    "ses_d489afb7affeoq6m5x0NObWhvl": "architect"
+  },
+  "delegationChains": {},
+  "agentSessions": {
+    "ses_d489afb7affeoq6m5x0NObWhvl": {
+      "agentName": "architect",
+      "lastToolCallTime": 1798377322359,
+      "lastAgentEventTime": 1798377322357,
+      "delegationActive": false,
+      "activeInvocationId": 4,
+      "lastInvocationIdByAgent": {
+        "architect": 4
+      },
+      "windows": {},
+      "lastCompactionHint": 0,
+      "architectWriteCount": 0,
+      "lastCoderDelegationTaskId": null,
+      "currentTaskId": null,
+      "turboMode": false,
+      "leanTurboActive": false,
+      "epicModeActive": false,
+      "gateLog": {},
+      "reviewerCallCount": {},
+      "lastGateFailure": null,
+      "partialGateWarningsIssuedForTask": [
+        "ses_d489afb7affeoq6m5x0NObWhvl:unknown"
+      ],
+      "completionGateWarnedForTask": [],
+      "selfFixAttempted": false,
+      "selfCodingWarnedAtCount": 0,
+      "catastrophicPhaseWarnings": [],
+      "lastPhaseCompleteTimestamp": 0,
+      "lastPhaseCompletePhase": 0,
+      "phaseAgentsDispatched": [],
+      "lastCompletedPhaseAgentsDispatched": [],
+      "qaSkipCount": 0,
+      "qaSkipTaskIds": [],
+      "pendingAdvisoryMessages": [],
+      "taskWorkflowStates": {},
+      "scopeViolationDetected": false,
+      "coderRevisions": 0,
+      "revisionLimitHit": false,
+      "fullAutoMode": false,
+      "fullAutoInteractionCount": 0,
+      "fullAutoDeadlockCount": 0,
+      "fullAutoLastQuestionHash": null,
+      "sessionRehydratedAt": 0,
+      "cachedCohortId": "53909cf591cf"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "extractorStamp": "40e59e39f3c1e28c2e45a7df73e87e3857868bd3799013bf8a7f913d789ef45f",
+  "exclusionStamp": "cceddb84f07166eb48fa3314cdb4ef68e65c367692eed22b40d7163525bc2198",
+  "files": {
+    "include/hypr3d/hypr3d.hpp": {
+      "size": 237,
+      "mtimeMs": 1798373197629.5322
+    },
+    "src/hypr3d.cpp": {
+      "size": 212,
+      "mtimeMs": 1798373197655.5332
+    },
+    "src/main.cpp": {
+      "size": 245,
+      "mtimeMs": 1798373197655.5332
+    },
+    "tests/test_hypr3d.cpp": {
+      "size": 293,
+      "mtimeMs": 1798373197649.533
+    }
+  }
+}
