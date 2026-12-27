@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 project(hypr3d
     VERSION 0.1.0
@@ -7,9 +7,11 @@ project(hypr3d
 )
 
 # --- Global settings ---------------------------------------------------------
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(HYPR3D_ENABLE_VULKAN "Enable optional Vulkan rendering backend" OFF)
 
 # Generate compile_commands.json for clangd / IDEs
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -22,9 +24,17 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
+add_compile_options(
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall>
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wextra>
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wpedantic>
+)
+
 # --- Library -----------------------------------------------------------------
 add_library(hypr3d_lib STATIC
     src/hypr3d.cpp
+    src/json.cpp
+    src/util.cpp
 )
 
 set_target_properties(hypr3d_lib PROPERTIES OUTPUT_NAME hypr3d)
@@ -34,9 +44,11 @@ target_include_directories(hypr3d_lib PUBLIC
     $<INSTALL_INTERFACE:include>
 )
 
-target_compile_options(hypr3d_lib PRIVATE
-    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic>
-)
+if(HYPR3D_ENABLE_VULKAN)
+    target_compile_definitions(hypr3d_lib PUBLIC HYPR3D_ENABLE_VULKAN=1)
+else()
+    target_compile_definitions(hypr3d_lib PUBLIC HYPR3D_ENABLE_VULKAN=0)
+endif()
 
 # --- Executable --------------------------------------------------------------
 add_executable(hypr3d

@@ -1,5 +1,8 @@
 #pragma once
 
+#include "hypr3d/json.hpp"
+#include "hypr3d/util.hpp"
+
 #include <string>
 
 namespace hypr3d {
