@@ -36,6 +36,32 @@ void testPrimitives() {
     assert(computeStats(makeIcosphere(1.0, 1)).closed);
     assert(computeStats(makeIcosphere(1.0, 2)).faces == 320);
     assert(computeStats(makeTorus(2.0, 0.5, 12, 6)).closed);
+    const Mesh frustum = makeCone(2.0, 4.0, 24, true, 1.0);
+    assert(computeStats(frustum).closed);
+    assert(frustum.faces.size() == 26);
+    const Mesh loft = makeLoft(
+        {{{1, 0, 0}, {0, 1, 0}, {-1, 0, 0}, {0, -1, 0}},
+         {{2, 0, 2}, {0, 2, 2}, {-2, 0, 2}, {0, -2, 2}},
+         {{0.5, 0, 4}, {0, 0.5, 4}, {-0.5, 0, 4}, {0, -0.5, 4}}},
+        true);
+    assert(computeStats(loft).closed);
+    assert(loft.faces.size() == 10);
+    const Mesh lathe = makeRevolve({{0.5, 0}, {1, 0}, {1, 1}, {0.5, 1}}, 12, 360.0);
+    assert(lathe.faces.size() == 48);
+    assert(computeStats(lathe).closed);
+    assert(computeStats(lathe).faces == 48);
+    const Mesh axisLathe = makeRevolve({{0, 0}, {1, 0}, {1, 1}, {0, 1}}, 12, 360.0);
+    assert(axisLathe.faces.size() == 36);
+    assert(computeStats(axisLathe).closed);
+    assert(computeStats(axisLathe).faces == 36);
+    const Mesh partialLathe =
+        makeRevolve({{0, 0}, {1, 0}, {1, 2}, {0, 1.5}}, 12, 180.0, true, true);
+    assert(partialLathe.faces.size() == 38);
+    assert(computeStats(partialLathe).closed);
+    assert(computeStats(partialLathe).faces == 38);
+    const Mesh sweep = makeSweep({{0, 0, 0}, {0, 0, 2}, {1, 0, 4}}, 0.25, 8, true);
+    assert(computeStats(sweep).closed);
+    assert(sweep.faces.size() == 18);
 }
 
 void testTransformsAndSelection() {
@@ -193,6 +219,41 @@ void testNormals() {
             assert(near(n.length(), 1.0, 1e-5));
         }
     }
+    Mesh sharpBox = makeBox(2, 2, 2);
+    autoSmooth(sharpBox, 45.0);
+    for (const Face& face : sharpBox.faces) assert(!face.smooth);
+    Mesh round = makeCylinder(1, 2, 12);
+    autoSmooth(round, 45.0);
+    int smoothCount = 0;
+    for (const Face& face : round.faces) smoothCount += face.smooth ? 1 : 0;
+    assert(smoothCount == 12);
+    setSmooth(sharpBox, true);
+    for (const Face& face : sharpBox.faces) assert(face.smooth);
+}
+
+void testClosedManifoldBevelAndBooleans() {
+    std::string error;
+    Mesh box = makeBox(2.0, 2.0, 2.0);
+    assert(bevelEdges(box, allEdges(box), 0.05, 1, &error));
+    MeshStats bevelStats = computeStats(box);
+    assert(bevelStats.closed);
+    assert(bevelStats.boundary_edges == 0);
+    assert(bevelStats.non_manifold_edges == 0);
+    assert(bevelStats.faces == 26);
+
+    Mesh cut = booleanMesh(box, makeCylinder(0.4, 4.0, 16), "cut", &error);
+    assert(error.empty());
+    MeshStats cutStats = computeStats(cut);
+    assert(cutStats.closed);
+    assert(cutStats.boundary_edges == 0);
+    assert(cutStats.non_manifold_edges == 0);
+
+    Mesh chained = booleanMesh(cut, makeCylinder(0.3, 4.0, 12), "cut", &error);
+    assert(error.empty());
+    MeshStats chainedStats = computeStats(chained);
+    assert(chainedStats.closed);
+    assert(chainedStats.boundary_edges == 0);
+    assert(chainedStats.non_manifold_edges == 0);
 }
 
 }  // namespace
@@ -202,6 +263,7 @@ int main() {
     testTransformsAndSelection();
     testEdits();
     testNormals();
+    testClosedManifoldBevelAndBooleans();
     std::cout << "Mesh tests passed.\n";
     return 0;
 }

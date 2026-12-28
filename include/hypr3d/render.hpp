@@ -13,6 +13,8 @@ struct Options {
     int height = 512;
     std::string view = "iso";      // front back left right top bottom iso quad
     std::string mode = "shaded";   // shaded clay wire uv normals material_id section
+    std::string background = "dark"; // dark|studio
+    bool smooth = true;
     bool transparent = false;
     bool perspective = false;
     double fov = 35.0;

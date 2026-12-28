@@ -45,12 +45,13 @@ std::string generalHelp() {
         "  run <script.hypr> [-o scene.hypr3d]     Run a .hypr script and save the scene\n"
         "  render <input> [-o out.png] [--size 512] [--view iso|front|back|left|right|top|bottom|quad]\n"
         "         [--mode shaded|clay|wire|uv|normals|material_id|section] [--target NAME]\n"
-        "         [--perspective] [--transparent] [--section-axis x|y|z] [--section-pos N]\n"
+        "         [--bg dark|studio] [--no-smooth] [--perspective] [--transparent]\n"
+        "         [--section-axis x|y|z] [--section-pos N]\n"
         "                                          Render a PNG image of a scene or model\n"
         "  view <input> [-o out.html] [--title T] [--size 512]\n"
         "                                          Create a self-contained interactive 3D HTML viewer\n"
         "  export <input> <out> [--format glb|gltf|obj|stl|stl_ascii|native]\n"
-        "         [--target NAME] [--units mm|cm|m|in|ft] [--triangulate]\n"
+        "         [--target NAME] [--units mm|cm|m|in|ft] [--triangulate] [--z-up] [--no-instance]\n"
         "                                          Export a scene or model\n"
         "  inspect <input> [--json]                Print scene/model summary (stats, materials, checks)\n"
         "  check <input> [--json]                  Run validation checks; exits 1 on errors\n"
@@ -92,6 +93,8 @@ std::string commandHelp(const std::string& command) {
             "  --size N                 Image size in pixels, 16..4096 (default 512)\n"
             "  --view NAME              iso, front, back, left, right, top, bottom, quad\n"
             "  --mode NAME              shaded, clay, wire, uv, normals, material_id, section\n"
+            "  --bg NAME                dark, studio (bright studio lighting + soft ground shadow)\n"
+            "  --no-smooth              Flat normal shading instead of interpolated smooth normals\n"
             "  --target NAME            Render a single object\n"
             "  --perspective            Use a perspective camera\n"
             "  --transparent            Transparent background\n"
@@ -114,7 +117,9 @@ std::string commandHelp(const std::string& command) {
             "  --format NAME            glb, gltf, obj, stl, stl_ascii, native\n"
             "  --target NAME            Export a single object\n"
             "  --units mm|cm|m|in|ft    Unit conversion\n"
-            "  --triangulate            Triangulate faces\n";
+            "  --triangulate            Triangulate faces\n"
+            "  --z-up                   Keep Z-up geometry in glTF/GLB (default converts to Y-up)\n"
+            "  --no-instance            Do not share identical meshes in glTF/GLB\n";
     }
     if (command == "inspect") {
         return
@@ -386,9 +391,9 @@ int commandRender(const std::string& root, const std::vector<std::string>& args)
     ParsedOptions opts;
     std::string error;
     const std::set<std::string> valueOpts = {
-        "-o", "--out", "--size", "--view", "--mode", "--target",
+        "-o", "--out", "--size", "--view", "--mode", "--bg", "--target",
         "--section-axis", "--section-pos"};
-    const std::set<std::string> flagOpts = {"--perspective", "--transparent"};
+    const std::set<std::string> flagOpts = {"--perspective", "--transparent", "--no-smooth"};
     if (!parseOptions(args, valueOpts, flagOpts, opts, error)) {
         std::cerr << "error: " << error << "\n";
         return 2;
@@ -426,6 +431,8 @@ int commandRender(const std::string& root, const std::vector<std::string>& args)
     }
     if (const auto* v = optionValue(opts, "--view")) renderArgs.set("view", Value::string(*v));
     if (const auto* v = optionValue(opts, "--mode")) renderArgs.set("mode", Value::string(*v));
+    if (const auto* v = optionValue(opts, "--bg")) renderArgs.set("background", Value::string(*v));
+    if (opts.flags.count("--no-smooth") != 0) renderArgs.set("smooth", Value::boolean(false));
     if (const auto* v = optionValue(opts, "--target")) renderArgs.set("target", Value::string(*v));
     if (const auto* v = optionValue(opts, "--section-axis")) {
         renderArgs.set("section_axis", Value::string(*v));
@@ -514,7 +521,7 @@ int commandView(const std::string& root, const std::vector<std::string>& args) {
 int commandExport(const std::string& root, const std::vector<std::string>& args) {
     ParsedOptions opts;
     std::string error;
-    if (!parseOptions(args, {"--format", "--target", "--units"}, {"--triangulate"}, opts, error)) {
+    if (!parseOptions(args, {"--format", "--target", "--units"}, {"--triangulate", "--z-up", "--no-instance"}, opts, error)) {
         std::cerr << "error: " << error << "\n";
         return 2;
     }
@@ -556,6 +563,8 @@ int commandExport(const std::string& root, const std::vector<std::string>& args)
     if (opts.flags.count("--triangulate") != 0) {
         exportArgs.set("triangulate", Value::boolean(true));
     }
+    if (opts.flags.count("--z-up") != 0) exportArgs.set("y_up", Value::boolean(false));
+    if (opts.flags.count("--no-instance") != 0) exportArgs.set("instance", Value::boolean(false));
     Value result;
     if (!callTool(session, "export", exportArgs, result, error)) {
         std::cerr << "error: " << error << "\n";

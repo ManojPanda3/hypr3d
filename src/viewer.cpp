@@ -321,7 +321,7 @@ const TRIANGLES = )HTML" << triangleCount << R"HTML(;
     const proj = perspective(38 * Math.PI / 180, canvas.width / canvas.height, 0.05, 80);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniformMatrix4fv(uMVP, false, multiply(proj, view));
-    gl.drawArrays(gl.TRIANGLES, 0, TRIANGLES);
+    gl.drawArrays(gl.TRIANGLES, 0, TRIANGLES * 3);
   }
   let dragging = false, panning = false, lastX = 0, lastY = 0;
   canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });

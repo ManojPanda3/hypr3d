@@ -1,5 +1,6 @@
 #include "hypr3d/json.hpp"
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -365,6 +366,63 @@ int main(int argc, char** argv) {
         CHECK(exp.out.find("Exported out/scene.glb") != std::string::npos);
         {
             std::ifstream glb(humanRoot + "/out/scene.glb", std::ios::binary);
+            std::string magic(4, '\0');
+            glb.read(magic.data(), 4);
+            CHECK(magic == "glTF");
+        }
+
+        ProcResult studio = run(exe, {"--root", humanRoot, "render", "out/scene.hypr3d",
+                                      "-o", "out/studio.png", "--size", "512",
+                                      "--view", "iso", "--bg", "studio", "--no-smooth"});
+        CHECK(studio.code == 0);
+        CHECK(studio.out.find("Rendered out/studio.png") != std::string::npos);
+        CHECK(studio.out.find("512x512") != std::string::npos);
+        {
+            std::ifstream pngFile(humanRoot + "/out/studio.png", std::ios::binary);
+            std::string png((std::istreambuf_iterator<char>(pngFile)),
+                            std::istreambuf_iterator<char>());
+            CHECK(png.size() >= 33);
+            CHECK(png.compare(0, 8, std::string("\x89PNG\r\n\x1a\n", 8)) == 0);
+            auto be32 = [&](std::size_t off) {
+                return (uint32_t(static_cast<unsigned char>(png[off])) << 24) |
+                       (uint32_t(static_cast<unsigned char>(png[off + 1])) << 16) |
+                       (uint32_t(static_cast<unsigned char>(png[off + 2])) << 8) |
+                       uint32_t(static_cast<unsigned char>(png[off + 3]));
+            };
+            if (png.size() >= 33) {
+                CHECK(be32(16) == 512 && be32(20) == 512);
+            }
+            std::string idat;
+            std::size_t pos = 8;
+            while (pos + 12 <= png.size()) {
+                const uint32_t len = be32(pos);
+                const std::string type = png.substr(pos + 4, 4);
+                if (pos + 12 + len > png.size()) {
+                    CHECK(false);
+                    break;
+                }
+                if (type == "IDAT") idat.append(png, pos + 8, len);
+                pos += 12 + len;
+                if (type == "IEND") break;
+            }
+            CHECK(idat.size() >= 2);
+            if (idat.size() >= 2) {
+                const unsigned int cmf = static_cast<unsigned char>(idat[0]);
+                const unsigned int flg = static_cast<unsigned char>(idat[1]);
+                CHECK((cmf & 0x0f) == 8);  // deflate compression method
+                CHECK(((cmf << 8) | flg) % 31 == 0);
+            }
+            const std::size_t rawBytes = 512u * 512u * 3u;
+            CHECK(png.size() < rawBytes / 4u);
+            CHECK(idat.size() < rawBytes / 4u);
+        }
+
+        ProcResult expZup = run(exe, {"--root", humanRoot, "export", "out/scene.hypr3d",
+                                      "out/scene_zup.glb", "--z-up", "--no-instance"});
+        CHECK(expZup.code == 0);
+        CHECK(expZup.out.find("Exported out/scene_zup.glb") != std::string::npos);
+        {
+            std::ifstream glb(humanRoot + "/out/scene_zup.glb", std::ios::binary);
             std::string magic(4, '\0');
             glb.read(magic.data(), 4);
             CHECK(magic == "glTF");

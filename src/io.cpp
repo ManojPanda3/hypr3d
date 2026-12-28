@@ -267,7 +267,7 @@ struct GltfBuilder {
         return index;
     }
 
-    int addMesh(const std::string& name, const MeshKernel::Mesh& mesh) {
+    int addMesh(const std::string& name, const MeshKernel::Mesh& mesh, bool yUp) {
         const auto normals = MeshKernel::computeCornerNormals(mesh);
         Json::Value primitives = Json::Value::array();
         // Group faces by material slot
@@ -285,13 +285,14 @@ struct GltfBuilder {
                 for (std::size_t ci = 0; ci < face.vertices.size(); ++ci) {
                     const int vi = face.vertices[ci];
                     if (vi < 0 || static_cast<std::size_t>(vi) >= mesh.positions.size()) continue;
-                    positions.push_back(mesh.positions[static_cast<std::size_t>(vi)]);
+                    const Vec3 p = mesh.positions[static_cast<std::size_t>(vi)];
+                    positions.push_back(yUp ? Vec3{p.x, p.z, -p.y} : p);
                     Vec2 uv = ci < face.uvs.size() ? face.uvs[ci] : (face.uvs.empty() ? Vec2{} : face.uvs[ci % face.uvs.size()]);
                     uvs.push_back(uv);
                     Vec3 n = normals[static_cast<std::size_t>(fi)].empty()
                                  ? MeshKernel::faceNormal(mesh, fi)
                                  : normals[static_cast<std::size_t>(fi)][std::min(ci, normals[static_cast<std::size_t>(fi)].size() - 1)];
-                    norms.push_back(n);
+                    norms.push_back(yUp ? Vec3{n.x, n.z, -n.y} : n);
                 }
                 const int added = static_cast<int>(positions.size() - base);
                 for (int i = 1; i + 1 < added; ++i) {
@@ -341,13 +342,66 @@ struct GltfBuilder {
         return static_cast<int>(meshes.size() - 1);
     }
 
-    Json::Value build(const std::vector<ExportMesh>& exportMeshes, const Document& doc) {
+    static std::string meshSignature(const MeshKernel::Mesh& mesh) {
+        std::ostringstream sig;
+        sig.precision(17);
+        const Vec3 origin = mesh.positions.empty() ? Vec3{} : mesh.positions[0];
+        for (const Vec3& p : mesh.positions) {
+            sig << (p.x - origin.x) << ',' << (p.y - origin.y) << ',' << (p.z - origin.z) << ';';
+        }
+        for (const auto& face : mesh.faces) {
+            sig << "f:";
+            for (int vi : face.vertices) sig << vi << ',';
+            sig << "|uv:";
+            for (const Vec2& uv : face.uvs) sig << uv.x << ',' << uv.y << ',';
+            sig << "|m:" << face.material_slot << ':' << (face.smooth ? 1 : 0) << ';';
+        }
+        for (const auto& mat : mesh.materials) {
+            sig << "mat:" << mat.name << ':' << mat.base_color.x << ',' << mat.base_color.y << ','
+                << mat.base_color.z << ',' << mat.alpha << ',' << mat.metallic << ','
+                << mat.roughness << ',' << mat.emissive.x << ',' << mat.emissive.y << ','
+                << mat.emissive.z << ';';
+        }
+        return sig.str();
+    }
+
+    Json::Value build(const std::vector<ExportMesh>& exportMeshes, const Document& doc,
+                      bool yUp = true, bool instance = true) {
+        struct MeshCacheEntry {
+            int meshIndex = -1;
+            Vec3 origin{};
+        };
         std::map<std::string, int> nodeIndex;
+        std::map<std::string, MeshCacheEntry> meshIndexCache;
         for (const auto& em : exportMeshes) {
-            const int meshIndex = addMesh(em.object, em.mesh);
+            int meshIndex = -1;
+            Vec3 instanceTranslation{};
+            if (instance) {
+                const std::string key = meshSignature(em.mesh);
+                const auto cached = meshIndexCache.find(key);
+                if (cached != meshIndexCache.end()) {
+                    meshIndex = cached->second.meshIndex;
+                    if (!em.mesh.positions.empty()) {
+                        instanceTranslation = em.mesh.positions[0] - cached->second.origin;
+                    }
+                } else {
+                    meshIndex = addMesh(em.object, em.mesh, yUp);
+                    meshIndexCache[key] = MeshCacheEntry{
+                        meshIndex, em.mesh.positions.empty() ? Vec3{} : em.mesh.positions[0]};
+                }
+            } else {
+                meshIndex = addMesh(em.object, em.mesh, yUp);
+            }
             Json::Value node = Json::Value::object();
             node.set("name", Json::Value::string(em.object));
             node.set("mesh", Json::Value::number(meshIndex));
+            if (instanceTranslation.lengthSquared() > 1e-24) {
+                const Vec3 t = yUp
+                                   ? Vec3{instanceTranslation.x, instanceTranslation.z,
+                                          -instanceTranslation.y}
+                                   : instanceTranslation;
+                node.set("translation", vec3Array(t));
+            }
             // sockets as empty child nodes
             Json::Value children = Json::Value::array();
             const auto it = doc.objects.find(em.object);
@@ -362,7 +416,8 @@ struct GltfBuilder {
                     Json::Value sn = Json::Value::object();
                     sn.set("name", Json::Value::string(em.object + "_" + socketName));
                     Json::Value tr = Json::Value::array();
-                    tr.push(Json::Value::number(position.x)); tr.push(Json::Value::number(position.y)); tr.push(Json::Value::number(position.z));
+                    const Vec3 sp = yUp ? Vec3{position.x, position.z, -position.y} : position;
+                    tr.push(Json::Value::number(sp.x)); tr.push(Json::Value::number(sp.y)); tr.push(Json::Value::number(sp.z));
                     sn.set("translation", tr);
                     const int si = static_cast<int>(nodes.size());
                     nodes.push(sn);
@@ -425,9 +480,10 @@ struct GltfBuilder {
     }
 };
 
-std::string exportGltf(const std::vector<ExportMesh>& meshes, const Document& doc, bool binary) {
+std::string exportGltf(const std::vector<ExportMesh>& meshes, const Document& doc, bool binary,
+                       bool yUp, bool instance) {
     GltfBuilder builder;
-    Json::Value root = builder.build(meshes, doc);
+    Json::Value root = builder.build(meshes, doc, yUp, instance);
     if (binary) {
         while (builder.bin.size() % 4 != 0) builder.bin.push_back('\0');
         std::string json = toJsonString(root);
@@ -672,8 +728,8 @@ std::string serialize(const Document& doc, const std::string& formatIn, const Op
     if (format == "obj") return exportObj(meshes);
     if (format == "stl") return exportStlBinary(meshes);
     if (format == "stl_ascii") return exportStlAscii(meshes);
-    if (format == "gltf") return exportGltf(meshes, doc, false);
-    if (format == "glb") return exportGltf(meshes, doc, true);
+    if (format == "gltf") return exportGltf(meshes, doc, false, options.yUp, options.instance);
+    if (format == "glb") return exportGltf(meshes, doc, true, options.yUp, options.instance);
     error = "unsupported export format '" + format + "'";
     return {};
 }

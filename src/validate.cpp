@@ -51,22 +51,27 @@ double signedVolume(const MeshKernel::Mesh& mesh) {
 bool hasInconsistentWinding(const MeshKernel::Mesh& mesh) {
     // A consistently oriented manifold uses each undirected edge in opposite
     // directions by its two incident faces.
-    std::map<std::pair<int, int>, int> directed;
+    struct EdgeUse {
+        int forward = 0;
+        int backward = 0;
+    };
+    std::map<std::pair<int, int>, EdgeUse> directed;
     for (const auto& face : mesh.faces) {
         for (std::size_t i = 0; i < face.vertices.size(); ++i) {
             const int a = face.vertices[i];
             const int b = face.vertices[(i + 1) % face.vertices.size()];
-            const auto reverse = directed.find({b, a});
-            if (reverse != directed.end() && reverse->second > 0) {
-                --reverse->second;
-            } else {
-                ++directed[{a, b}];
-            }
+            if (a == b) continue;
+            const auto key = a < b ? std::make_pair(a, b) : std::make_pair(b, a);
+            if (a < b) ++directed[key].forward;
+            else ++directed[key].backward;
         }
     }
-    for (const auto& [edge, count] : directed) {
+    for (const auto& [edge, use] : directed) {
         (void)edge;
-        if (count > 0) return true;
+        const int total = use.forward + use.backward;
+        if (total < 2) continue;
+        if (use.forward == 0 || use.backward == 0) return true;
+        if (total > 2 && use.forward != use.backward) return true;
     }
     return false;
 }
@@ -246,7 +251,8 @@ std::vector<Finding> validateDocument(const Document& doc, const std::string& pr
         (void)max;
         if (!mesh.positions.empty()) {
             const double minZ = min.z;
-            if (std::fabs(minZ) > limits.ground_tolerance) {
+            if (std::fabs(minZ) > limits.ground_tolerance &&
+                object.tags.count("intent:seated") == 0) {
                 Finding f;
                 f.entity = name;
                 f.rule = "ungrounded";
