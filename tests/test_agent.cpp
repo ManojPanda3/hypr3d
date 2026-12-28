@@ -1,6 +1,7 @@
 #include "hypr3d/agent.hpp"
 #include "hypr3d/io.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -100,6 +101,68 @@ static PngInfo parsePng(const std::string& bytes) {
     info.bitDepth = static_cast<unsigned char>(bytes[24]);
     info.colorType = static_cast<unsigned char>(bytes[25]);
     return info;
+}
+
+static Json::Value parseGlbJson(const std::string& glb) {
+    if (glb.size() < 20 || glb.compare(0, 4, "glTF") != 0) {
+        std::cerr << "invalid glb header\n";
+        ++failures;
+        return Json::Value::object();
+    }
+    uint32_t version = 0, length = 0;
+    std::memcpy(&version, glb.data() + 4, 4);
+    std::memcpy(&length, glb.data() + 8, 4);
+    if (version != 2 || length != glb.size()) {
+        std::cerr << "invalid glb version or length\n";
+        ++failures;
+        return Json::Value::object();
+    }
+    const uint32_t jsonLen = static_cast<unsigned char>(glb[12]) |
+        (uint32_t(static_cast<unsigned char>(glb[13])) << 8) |
+        (uint32_t(static_cast<unsigned char>(glb[14])) << 16) |
+        (uint32_t(static_cast<unsigned char>(glb[15])) << 24);
+    if (static_cast<std::size_t>(20) + jsonLen > glb.size()) {
+        std::cerr << "invalid glb json chunk length\n";
+        ++failures;
+        return Json::Value::object();
+    }
+    return parseOk(glb.substr(20, jsonLen));
+}
+
+static const Json::Value* nodeNamed(const Json::Value& gltf, const std::string& name) {
+    const Json::Value* nodes = gltf.find("nodes");
+    if (!nodes || !nodes->isArray()) return nullptr;
+    for (const auto& node : nodes->asArray()) {
+        if (node["name"].asString() == name) return &node;
+    }
+    return nullptr;
+}
+
+static bool nodeTranslation(const Json::Value& gltf, const std::string& name,
+                            double& x, double& y, double& z) {
+    const Json::Value* node = nodeNamed(gltf, name);
+    if (!node) return false;
+    const Json::Value* translation = node->find("translation");
+    if (!translation) {
+        x = y = z = 0.0;
+        return true;
+    }
+    if (!translation->isArray() || translation->size() != 3) return false;
+    const auto& values = translation->asArray();
+    x = values[0].asNumber();
+    y = values[1].asNumber();
+    z = values[2].asNumber();
+    return true;
+}
+
+static bool nodeOffsetIs(const Json::Value& gltf, const std::string& from,
+                         const std::string& to, double x, double y, double z) {
+    double fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0;
+    if (!nodeTranslation(gltf, from, fx, fy, fz)) return false;
+    if (!nodeTranslation(gltf, to, tx, ty, tz)) return false;
+    return std::fabs((fx - tx) - x) <= 1e-6 &&
+           std::fabs((fy - ty) - y) <= 1e-6 &&
+           std::fabs((fz - tz) - z) <= 1e-6;
 }
 
 int main() {
@@ -365,6 +428,66 @@ expect(len(select("vehicle_body", faces=[0, 1])) == 2, "selection works")
         callErr(s, "create", R"({"type":"box","bogus":1})", "INVALID_REQUEST");
         callErr(s, "read", R"({"checks":"yes"})", "INVALID_REQUEST");
         callErr(s, "render", R"({"path":"x.png","size":8})", "INVALID_REQUEST");
+    }
+
+    {
+        const path instRoot = root / "inst";
+        create_directories(instRoot, ec);
+        Session inst(instRoot.string());
+        callOk(inst, "run", scriptArgs(R"(
+box(1, 1, 1, name="proto")
+inst("copy_a", "proto", position=[2, 0, 0])
+inst("copy_b", "proto", position=[0, 3, 0])
+inst("copy_c", "proto", position=[1, 2, 4])
+)"));
+
+        callOk(inst, "export", R"({"format":"glb","path":"default.glb"})");
+        Json::Value shared = parseGlbJson(readFile(instRoot / "default.glb"));
+        CHECK(shared.find("meshes") && shared["meshes"].asArray().size() == 1);
+        const Json::Value* nodes = shared.find("nodes");
+        CHECK(nodes && nodes->isArray() && nodes->asArray().size() == 4);
+        if (nodes && nodes->isArray() && nodes->asArray().size() == 4) {
+            const Json::Value* proto = nodeNamed(shared, "proto");
+            CHECK(proto != nullptr);
+            if (proto) {
+                CHECK(proto->find("mesh") && proto->find("mesh")->asNumber() == 0);
+            }
+            for (const char* name : {"copy_a", "copy_b", "copy_c"}) {
+                const Json::Value* node = nodeNamed(shared, name);
+                CHECK(node != nullptr);
+                if (node) {
+                    CHECK(node->find("mesh") && node->find("mesh")->asNumber() == 0);
+                }
+            }
+            CHECK(nodeOffsetIs(shared, "proto", "copy_a", -2, 0, 0));
+            CHECK(nodeOffsetIs(shared, "copy_b", "copy_a", -2, 0, -3));
+            CHECK(nodeOffsetIs(shared, "copy_c", "copy_a", -1, 4, -2));
+        }
+
+        callOk(inst, "export",
+               R"({"format":"glb","path":"noinst.glb","instance":false})");
+        Json::Value separate = parseGlbJson(readFile(instRoot / "noinst.glb"));
+        CHECK(separate.find("meshes") && separate["meshes"].asArray().size() == 4);
+        const Json::Value* separateNodes = separate.find("nodes");
+        CHECK(separateNodes && separateNodes->isArray() &&
+              separateNodes->asArray().size() == 4);
+        if (separateNodes && separateNodes->isArray()) {
+            std::set<int> meshIndices;
+            for (const auto& node : separateNodes->asArray()) {
+                CHECK(node.find("translation") == nullptr);
+                const Json::Value* mesh = node.find("mesh");
+                if (mesh) meshIndices.insert(static_cast<int>(mesh->asNumber()));
+            }
+            CHECK(meshIndices.size() == 4);
+        }
+
+        callOk(inst, "export",
+               R"({"format":"glb","path":"zup.glb","y_up":false,"instance":true})");
+        Json::Value zup = parseGlbJson(readFile(instRoot / "zup.glb"));
+        CHECK(zup.find("meshes") && zup["meshes"].asArray().size() == 1);
+        CHECK(nodeOffsetIs(zup, "proto", "copy_a", -2, 0, 0));
+        CHECK(nodeOffsetIs(zup, "copy_b", "copy_a", -2, 3, 0));
+        CHECK(nodeOffsetIs(zup, "copy_c", "copy_a", -1, 2, 4));
     }
 
     if (failures != 0) {

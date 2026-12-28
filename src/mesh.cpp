@@ -337,7 +337,7 @@ Mesh makeCylinder(double radius, double height, int sides, bool caps) {
     return mesh;
 }
 
-Mesh makeCone(double radius, double height, int sides, bool cap) {
+Mesh makeCone(double radius, double height, int sides, bool cap, double topRadius) {
     Mesh mesh;
     ensureDefaultMaterial(mesh);
     const int n = std::max(3, sides);
@@ -346,6 +346,39 @@ Mesh makeCone(double radius, double height, int sides, bool cap) {
     for (int i = 0; i < n; ++i) {
         const double a = 2.0 * PI * i / n;
         addVertex(mesh, {radius * std::cos(a), radius * std::sin(a), z0});
+    }
+    if (topRadius > 1e-12) {
+        for (int i = 0; i < n; ++i) {
+            const double a = 2.0 * PI * i / n;
+            addVertex(mesh, {topRadius * std::cos(a), topRadius * std::sin(a), z1});
+        }
+        for (int i = 0; i < n; ++i) {
+            const int j = (i + 1) % n;
+            const double u0 = static_cast<double>(i) / n;
+            const double u1 = static_cast<double>(i + 1) / n;
+            addFace(mesh, {i, j, n + j, n + i},
+                    {{u0, 0.0}, {u1, 0.0}, {u1, 1.0}, {u0, 1.0}});
+        }
+        if (cap) {
+            std::vector<int> bottom;
+            std::vector<Vec2> bottomUv;
+            for (int i = n - 1; i >= 0; --i) {
+                const double a = 2.0 * PI * i / n;
+                bottom.push_back(i);
+                bottomUv.push_back({0.5 + 0.5 * std::cos(a), 0.5 + 0.5 * std::sin(a)});
+            }
+            addFace(mesh, bottom, bottomUv);
+            std::vector<int> top;
+            std::vector<Vec2> topUv;
+            for (int i = 0; i < n; ++i) {
+                const double a = 2.0 * PI * i / n;
+                top.push_back(n + i);
+                topUv.push_back({0.5 + 0.5 * std::cos(a), 0.5 + 0.5 * std::sin(a)});
+            }
+            addFace(mesh, top, topUv);
+        }
+        recalcNormals(mesh);
+        return mesh;
     }
     const int apex = addVertex(mesh, {0.0, 0.0, z1});
     for (int i = 0; i < n; ++i) {
@@ -365,6 +398,215 @@ Mesh makeCone(double radius, double height, int sides, bool cap) {
         }
         addFace(mesh, bottom, uv);
     }
+    return mesh;
+}
+
+Mesh makeLoft(const std::vector<std::vector<Vec3>>& rings, bool caps) {
+    Mesh mesh;
+    ensureDefaultMaterial(mesh);
+    if (rings.size() < 2 || rings[0].size() < 3) return mesh;
+    const std::size_t n = rings[0].size();
+    for (const auto& ring : rings) {
+        if (ring.size() != n) return mesh;
+        for (const Vec3& p : ring) addVertex(mesh, p);
+    }
+    for (std::size_t r = 0; r + 1 < rings.size(); ++r) {
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::size_t j = (i + 1) % n;
+            const int a = static_cast<int>(r * n + i);
+            const int b = static_cast<int>(r * n + j);
+            const int c = static_cast<int>((r + 1) * n + j);
+            const int d = static_cast<int>((r + 1) * n + i);
+            const double u0 = static_cast<double>(i) / n;
+            const double u1 = static_cast<double>(i + 1) / n;
+            addFace(mesh, {a, b, c, d},
+                    {{u0, 0.0}, {u1, 0.0}, {u1, 1.0}, {u0, 1.0}}, 0, true);
+        }
+    }
+    if (caps) {
+        std::vector<int> bottom;
+        std::vector<Vec2> bottomUv;
+        for (std::size_t i = n; i-- > 0;) {
+            bottom.push_back(static_cast<int>(i));
+            bottomUv.push_back({0.5, 0.5});
+        }
+        addFace(mesh, bottom, bottomUv);
+        std::vector<int> top;
+        std::vector<Vec2> topUv;
+        const std::size_t base = (rings.size() - 1) * n;
+        for (std::size_t i = 0; i < n; ++i) {
+            top.push_back(static_cast<int>(base + i));
+            topUv.push_back({0.5, 0.5});
+        }
+        addFace(mesh, top, topUv);
+    }
+    recalcNormals(mesh);
+    return mesh;
+}
+
+Mesh makeRevolve(const std::vector<Vec2>& profile, int segments, double angleDegrees,
+                 bool caps, bool close) {
+    Mesh mesh;
+    ensureDefaultMaterial(mesh);
+    if (profile.size() < 2) return mesh;
+    const auto samePoint = [](const Vec2& a, const Vec2& b) {
+        return std::hypot(a.x - b.x, a.y - b.y) <= 1e-12;
+    };
+    std::vector<Vec2> points;
+    for (const Vec2& p : profile) {
+        if (points.empty() || !samePoint(p, points.back())) points.push_back(p);
+    }
+    if (points.size() < 2) return mesh;
+    bool closed = false;
+    if (close) {
+        if (samePoint(points.front(), points.back())) {
+            points.pop_back();
+            closed = points.size() >= 3;
+        } else {
+            closed = points.front().x > 1e-12 && points.back().x > 1e-12 &&
+                     points.size() >= 3;
+        }
+    } else if (samePoint(points.front(), points.back())) {
+        points.pop_back();
+    }
+    if (points.size() < 2) return mesh;
+    const int n = std::max(3, segments);
+    const double angle = std::clamp(angleDegrees, 1.0, 360.0);
+    const bool full = angle >= 359.999;
+    const int columns = full ? n : n + 1;
+    const std::size_t m = points.size();
+    std::vector<int> axisVertex(m, -1);
+    std::vector<int> grid(static_cast<std::size_t>(columns) * m, -1);
+    for (int c = 0; c < columns; ++c) {
+        const double theta = (angle * PI / 180.0) * static_cast<double>(c) / n;
+        const double cs = std::cos(theta), sn = std::sin(theta);
+        for (std::size_t p = 0; p < m; ++p) {
+            if (points[p].x <= 1e-12) {
+                if (axisVertex[p] < 0) {
+                    axisVertex[p] = addVertex(mesh, {0.0, 0.0, points[p].y});
+                }
+                grid[static_cast<std::size_t>(c) * m + p] = axisVertex[p];
+            } else {
+                grid[static_cast<std::size_t>(c) * m + p] =
+                    addVertex(mesh, {points[p].x * cs, points[p].x * sn, points[p].y});
+            }
+        }
+    }
+    const auto vertex = [&](int c, std::size_t p) {
+        return grid[static_cast<std::size_t>(c) * m + p];
+    };
+    const std::size_t segmentsProfile = closed ? m : m - 1;
+    for (int c = 0; c < n; ++c) {
+        const int c0 = c;
+        const int c1 = full ? (c + 1) % n : c + 1;
+        for (std::size_t p = 0; p < segmentsProfile; ++p) {
+            const std::size_t q = (p + 1) % m;
+            const bool pAxis = points[p].x <= 1e-12;
+            const bool qAxis = points[q].x <= 1e-12;
+            if (pAxis && qAxis) continue;
+            const int a = vertex(c0, p);
+            const int b = vertex(c1, p);
+            const int cc = vertex(c1, q);
+            const int d = vertex(c0, q);
+            const double u0 = static_cast<double>(c) / n;
+            const double u1 = static_cast<double>(c + 1) / n;
+            const double v0 = static_cast<double>(p) / segmentsProfile;
+            const double v1 = static_cast<double>(p + 1) / segmentsProfile;
+            if (pAxis) {
+                addFace(mesh, {a, cc, d}, {{(u0 + u1) * 0.5, v0}, {u1, v1}, {u0, v1}},
+                        0, true);
+            } else if (qAxis) {
+                addFace(mesh, {a, b, cc}, {{u0, v0}, {u1, v0}, {(u0 + u1) * 0.5, v1}},
+                        0, true);
+            } else {
+                addFace(mesh, {a, b, cc, d},
+                        {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}}, 0, true);
+            }
+        }
+    }
+    if (!full && caps) {
+        std::vector<int> startFace;
+        std::vector<int> endFace;
+        std::vector<Vec2> uvs;
+        for (std::size_t p = 0; p < m; ++p) {
+            startFace.push_back(vertex(0, p));
+            endFace.push_back(vertex(columns - 1, p));
+            uvs.push_back({points[p].x, points[p].y});
+        }
+        addFace(mesh, startFace, uvs);
+        std::reverse(endFace.begin(), endFace.end());
+        std::reverse(uvs.begin(), uvs.end());
+        addFace(mesh, endFace, uvs);
+    }
+    recalcNormals(mesh);
+    return mesh;
+}
+
+Mesh makeSweep(const std::vector<Vec3>& path, double radius, int sides, bool caps) {
+    Mesh mesh;
+    ensureDefaultMaterial(mesh);
+    if (path.size() < 2) return mesh;
+    const int n = std::max(3, sides);
+    Vec3 prevTangent = (path[1] - path[0]).normalized();
+    Vec3 normal = std::fabs(prevTangent.z) < 0.9
+                      ? Vec3{0, 0, 1}.cross(prevTangent).normalized()
+                      : Vec3{1, 0, 0}.cross(prevTangent).normalized();
+    for (std::size_t pi = 0; pi < path.size(); ++pi) {
+        Vec3 tangent;
+        if (pi == 0) tangent = path[1] - path[0];
+        else if (pi + 1 == path.size()) tangent = path[pi] - path[pi - 1];
+        else tangent = path[pi + 1] - path[pi - 1];
+        tangent = tangent.normalized();
+        if (tangent.dot(prevTangent) < 0.0) tangent = tangent * -1.0;
+        normal = (normal - tangent * normal.dot(tangent)).normalized();
+        if (!std::isfinite(normal.x) || normal.length() < 0.5) {
+            normal = std::fabs(tangent.z) < 0.9
+                         ? Vec3{0, 0, 1}.cross(tangent).normalized()
+                         : Vec3{1, 0, 0}.cross(tangent).normalized();
+        }
+        const Vec3 binormal = tangent.cross(normal).normalized();
+        prevTangent = tangent;
+        for (int i = 0; i < n; ++i) {
+            const double a = 2.0 * PI * i / n;
+            const Vec3 p = path[pi] + normal * (radius * std::cos(a)) +
+                           binormal * (radius * std::sin(a));
+            addVertex(mesh, p);
+        }
+    }
+    const std::size_t rings = path.size();
+    for (std::size_t r = 0; r + 1 < rings; ++r) {
+        for (int i = 0; i < n; ++i) {
+            const int j = (i + 1) % n;
+            const int a = static_cast<int>(r * n + i);
+            const int b = static_cast<int>(r * n + j);
+            const int c = static_cast<int>((r + 1) * n + j);
+            const int d = static_cast<int>((r + 1) * n + i);
+            const double u0 = static_cast<double>(i) / n;
+            const double u1 = static_cast<double>(i + 1) / n;
+            const double v0 = static_cast<double>(r) / (rings - 1);
+            const double v1 = static_cast<double>(r + 1) / (rings - 1);
+            addFace(mesh, {a, b, c, d},
+                    {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}}, 0, true);
+        }
+    }
+    if (caps) {
+        std::vector<int> start;
+        std::vector<Vec2> startUv;
+        for (int i = n - 1; i >= 0; --i) {
+            start.push_back(i);
+            startUv.push_back({0.5, 0.5});
+        }
+        addFace(mesh, start, startUv);
+        std::vector<int> end;
+        std::vector<Vec2> endUv;
+        const int base = static_cast<int>((rings - 1) * n);
+        for (int i = 0; i < n; ++i) {
+            end.push_back(base + i);
+            endUv.push_back({0.5, 0.5});
+        }
+        addFace(mesh, end, endUv);
+    }
+    recalcNormals(mesh);
     return mesh;
 }
 
@@ -693,6 +935,34 @@ EdgeSet sharpEdges(const Mesh& mesh, double angleDegrees) {
         if (n0.dot(n1) < threshold) result.insert(entry.first);
     }
     return result;
+}
+
+void setSmooth(Mesh& mesh, bool smooth, const FaceSet* faces) {
+    for (std::size_t i = 0; i < mesh.faces.size(); ++i) {
+        if (faces != nullptr && faces->count(static_cast<int>(i)) == 0) continue;
+        mesh.faces[i].smooth = smooth;
+    }
+}
+
+void autoSmooth(Mesh& mesh, double angleDegrees, const FaceSet* faces) {
+    const double threshold = std::cos(std::clamp(angleDegrees, 0.0, 180.0) * PI / 180.0);
+    const auto edgeFaces = buildEdgeFaces(mesh);
+    for (std::size_t fi = 0; fi < mesh.faces.size(); ++fi) {
+        if (faces != nullptr && faces->count(static_cast<int>(fi)) == 0) continue;
+        bool smooth = false;
+        const EdgeSet edges = edgesOfFace(mesh.faces[fi]);
+        for (const Edge& edge : edges) {
+            const auto found = edgeFaces.find(canonicalEdge(edge.first, edge.second));
+            if (found == edgeFaces.end()) continue;
+            for (int neighbour : found->second) {
+                if (neighbour == static_cast<int>(fi)) continue;
+                const Vec3 n0 = faceNormal(mesh, static_cast<int>(fi));
+                const Vec3 n1 = faceNormal(mesh, neighbour);
+                if (n0.dot(n1) >= threshold) smooth = true;
+            }
+        }
+        mesh.faces[fi].smooth = smooth;
+    }
 }
 
 EdgeSet edgesOfFace(const Face& face) {
@@ -1055,36 +1325,49 @@ bool bevelEdges(Mesh& mesh, const EdgeSet& edges, double amount,
                     degenerate = true;
                     break;
                 }
-                std::pair<PVertex, PVertex> stripEdge;
-                bool foundStrip = false;
-                const double edgeLength = direction.length();
-                if (edgeLength > 1e-12) {
-                    const Vec3 edgeDir = direction / edgeLength;
-                    for (std::size_t k = 0; k < poly.size() && !foundStrip; ++k) {
-                        const PVertex& c = poly[k];
-                        const PVertex& d = poly[(k + 1) % poly.size()];
-                        const auto onOffset = [&](const PVertex& v) {
-                            const double dPlane = (v.pos - p0).dot(inward) - amount;
-                            if (std::fabs(dPlane) > 1e-7) return false;
-                            const double t = (v.pos - p0).dot(edgeDir);
-                            return t >= -1e-6 && t <= edgeLength + 1e-6;
-                        };
-                        if (onOffset(c) && onOffset(d)) {
-                            stripEdge = {c, d};
-                            foundStrip = true;
-                        }
-                    }
-                }
-                if (!foundStrip) {
-                    degenerate = true;
-                    break;
-                }
-                stripEdges[key].push_back(stripEdge);
             }
         }
         if (degenerate) {
             setError(error, "bevel amount is too large for face " + std::to_string(fi));
             return false;
+        }
+        if (!degenerate) {
+            const std::size_t n = face.vertices.size();
+            for (std::size_t i = 0; i < n; ++i) {
+                const int a = face.vertices[i];
+                const int b = face.vertices[(i + 1) % n];
+                const Edge key = canonicalEdge(a, b);
+                if (edges.count(key) == 0) continue;
+                const Vec3 p0 = mesh.positions[static_cast<std::size_t>(a)];
+                const Vec3 p1 = mesh.positions[static_cast<std::size_t>(b)];
+                const Vec3 direction = p1 - p0;
+                const double edgeLength = direction.length();
+                if (edgeLength <= 1e-12) continue;
+                const Vec3 edgeDir = direction / edgeLength;
+                const Vec3 inward = faceNormal(mesh, static_cast<int>(fi)).cross(direction).normalized();
+                std::pair<PVertex, PVertex> stripEdge;
+                bool foundStrip = false;
+                const auto onOffset = [&](const PVertex& v) {
+                    const double dPlane = (v.pos - p0).dot(inward) - amount;
+                    if (std::fabs(dPlane) > 1e-6) return false;
+                    const double t = (v.pos - p0).dot(edgeDir);
+                    return t >= -1e-5 && t <= edgeLength + 1e-5;
+                };
+                for (std::size_t k = 0; k < poly.size() && !foundStrip; ++k) {
+                    const PVertex& c = poly[k];
+                    const PVertex& d = poly[(k + 1) % poly.size()];
+                    if (onOffset(c) && onOffset(d)) {
+                        stripEdge = {c, d};
+                        foundStrip = true;
+                    }
+                }
+                if (!foundStrip) {
+                    setError(error, "bevel could not resolve edge strip for face " +
+                                        std::to_string(fi));
+                    return false;
+                }
+                stripEdges[key].push_back(stripEdge);
+            }
         }
         for (const PVertex& vertex : poly) {
             for (std::size_t i = 0; i < face.vertices.size(); ++i) {
@@ -1173,24 +1456,23 @@ bool bevelEdges(Mesh& mesh, const EdgeSet& edges, double amount,
             setError(error, "failed to construct bevel strip for edge");
             return false;
         }
-        const std::pair<PVertex, PVertex>& first = found->second[0];
-        const std::pair<PVertex, PVertex>& second = found->second[1];
-        const Vec3& pa = mesh.positions[static_cast<std::size_t>(edge.first)];
-        const Vec3& pb = mesh.positions[static_cast<std::size_t>(edge.second)];
-        auto orderEdge = [&](const std::pair<PVertex, PVertex>& input) {
-            const double d0 = (input.first.pos - pa).lengthSquared();
-            const double d1 = (input.second.pos - pa).lengthSquared();
-            return d0 <= d1 ? input : std::pair<PVertex, PVertex>{input.second, input.first};
+        const std::pair<PVertex, PVertex> first = found->second[0];
+        std::pair<PVertex, PVertex> second = found->second[1];
+        const auto pairDistance = [](const Vec3& a, const Vec3& b,
+                                     const Vec3& c, const Vec3& d) {
+            return (a - b).lengthSquared() + (c - d).lengthSquared();
         };
-        std::pair<PVertex, PVertex> e0 = orderEdge(first);
-        std::pair<PVertex, PVertex> e1 = orderEdge(second);
-        // Ensure the second strip edge runs from the copy near pb back to pa for
-        // consistent winding: [a0, b0, b1, a1].
-        if ((e1.first.pos - pb).lengthSquared() > (e1.second.pos - pb).lengthSquared()) {
-            std::swap(e1.first, e1.second);
+        // Adjacent face loops should traverse the shared edge in opposite
+        // directions. If they do not, flip the second edge so the strip has
+        // coherent winding on both sides.
+        if (pairDistance(first.first.pos, second.second.pos,
+                         first.second.pos, second.first.pos) >
+            pairDistance(first.first.pos, second.first.pos,
+                         first.second.pos, second.second.pos)) {
+            std::swap(second.first, second.second);
         }
         Polygon strip;
-        strip.vertices = {e0.first, e0.second, e1.second, e1.first};
+        strip.vertices = {first.second, first.first, second.second, second.first};
         strip.vertices[0].uv = {0.0, 0.0};
         strip.vertices[1].uv = {1.0, 0.0};
         strip.vertices[2].uv = {1.0, 1.0};
@@ -1209,13 +1491,8 @@ bool bevelEdges(Mesh& mesh, const EdgeSet& edges, double amount,
                std::to_string(std::llround(p.y * 1e9)) + ":" +
                std::to_string(std::llround(p.z * 1e9));
     };
-    const auto isOriginalPosition = [&](const Vec3& p) {
-        for (const Vec3& original : mesh.positions) {
-            if (samePoint(original, p)) return true;
-        }
-        return false;
-    };
     std::map<std::pair<std::string, std::string>, int> edgeUse;
+    std::map<std::pair<std::string, std::string>, int> directedUse;
     std::map<std::string, PVertex> pointByKey;
     std::map<std::string, int> polygonIndexByPoint;
     for (std::size_t pi = 0; pi < polygons.size(); ++pi) {
@@ -1231,14 +1508,19 @@ bool bevelEdges(Mesh& mesh, const EdgeSet& edges, double amount,
             const auto key = k0 < k1 ? std::make_pair(k0, k1)
                                      : std::make_pair(k1, k0);
             ++edgeUse[key];
+            ++directedUse[std::make_pair(k0, k1)];
             polygonIndexByPoint[k0] = static_cast<int>(pi);
         }
     }
     std::map<std::string, std::vector<std::string>> boundaryAdjacency;
     for (const auto& entry : edgeUse) {
         if (entry.second != 1) continue;
-        boundaryAdjacency[entry.first.first].push_back(entry.first.second);
-        boundaryAdjacency[entry.first.second].push_back(entry.first.first);
+        std::string from = entry.first.first;
+        std::string to = entry.first.second;
+        if (directedUse[{from, to}] == 0) std::swap(from, to);
+        // A cap must traverse the boundary in the opposite direction to the
+        // adjacent face edge.
+        boundaryAdjacency[to].push_back(from);
     }
     std::set<std::string> visitedPoints;
     for (const auto& entry : boundaryAdjacency) {
@@ -1254,7 +1536,7 @@ bool bevelEdges(Mesh& mesh, const EdgeSet& edges, double amount,
             if (nextIt == boundaryAdjacency.end() || nextIt->second.empty()) break;
             std::string next;
             for (const std::string& candidate : nextIt->second) {
-                if (candidate != previous) {
+                if (candidate != current) {
                     next = candidate;
                     break;
                 }
@@ -1269,17 +1551,17 @@ bool bevelEdges(Mesh& mesh, const EdgeSet& edges, double amount,
             current = next;
         }
         if (!closedLoop || loop.size() < 3) continue;
-        bool allNew = true;
-        for (const std::string& key : loop) {
-            const PVertex& point = pointByKey[key];
-            if (isOriginalPosition(point.pos)) {
-                allNew = false;
-                break;
-            }
-        }
-        if (!allNew) continue;
         Polygon cap;
         for (const std::string& key : loop) cap.vertices.push_back(pointByKey[key]);
+        Vec3 areaNormal{};
+        for (std::size_t i = 0; i < cap.vertices.size(); ++i) {
+            const Vec3& a = cap.vertices[i].pos;
+            const Vec3& b = cap.vertices[(i + 1) % cap.vertices.size()].pos;
+            areaNormal.x += (a.y - b.y) * (a.z + b.z);
+            areaNormal.y += (a.z - b.z) * (a.x + b.x);
+            areaNormal.z += (a.x - b.x) * (a.y + b.y);
+        }
+        if (areaNormal.lengthSquared() <= 1e-20) continue;
         for (std::size_t i = 0; i < cap.vertices.size(); ++i) {
             cap.vertices[i].uv = {0.0, 0.0};
         }
@@ -1307,6 +1589,17 @@ bool bevelEdges(Mesh& mesh, const EdgeSet& edges, double amount,
     };
     for (const Polygon& polygon : polygons) {
         if (polygon.vertices.size() < 3) continue;
+        bool hasArea = false;
+        for (std::size_t i = 0; i < polygon.vertices.size(); ++i) {
+            const Vec3& a = polygon.vertices[i].pos;
+            const Vec3& b = polygon.vertices[(i + 1) % polygon.vertices.size()].pos;
+            const Vec3& c = polygon.vertices[(i + 2) % polygon.vertices.size()].pos;
+            if ((b - a).cross(c - a).lengthSquared() > 1e-20) {
+                hasArea = true;
+                break;
+            }
+        }
+        if (!hasArea) continue;
         Face face;
         for (const PVertex& vertex : polygon.vertices) {
             face.vertices.push_back(addPVertex(vertex));

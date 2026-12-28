@@ -11,6 +11,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -35,7 +36,7 @@ struct Fail {
     std::string topic;
 };
 
-[[noreturn]] static void raise(const Fail& fail) { throw fail; }
+[[noreturn, maybe_unused]] static void raise(const Fail& fail) { throw fail; }
 
 [[noreturn]] static void raise(std::string code, std::string message, int line = 0,
                                int column = 0, std::string expected = "",
@@ -140,6 +141,29 @@ static bool truthy(const Value& v) {
     return !v.asSelection().indices.empty();
 }
 
+static std::string valueToString(const Value& v) {
+    if (v.isNull()) return "null";
+    if (v.isBool()) return v.asBool() ? "true" : "false";
+    if (v.isNumber()) {
+        std::ostringstream out;
+        out << v.asNumber();
+        return out.str();
+    }
+    if (v.isString()) return v.asString();
+    if (v.isList()) {
+        std::string result = "[";
+        bool first = true;
+        for (const Value& item : v.asList()) {
+            if (!first) result += ", ";
+            first = false;
+            if (item.isString()) result += "\"" + item.asString() + "\"";
+            else result += valueToString(item);
+        }
+        return result + "]";
+    }
+    return v.asSelection().kind;
+}
+
 // ---------------------------------------------------------------------------
 // Lexer
 // ---------------------------------------------------------------------------
@@ -147,6 +171,8 @@ static bool truthy(const Value& v) {
 enum class TokKind {
     End,
     Newline,
+    Indent,
+    Dedent,
     Number,
     String,
     Ident,
@@ -165,6 +191,7 @@ enum class TokKind {
     Minus,
     Star,
     Slash,
+    Percent,
     Eq,
     EqEq,
     BangEq,
@@ -189,6 +216,10 @@ struct Lexer {
     std::size_t pos = 0;
     int line = 1;
     int column = 1;
+    bool lineStart = true;
+    int nesting = 0;
+    std::vector<int> indents{0};
+    bool started = false;
 
     explicit Lexer(const std::string& src) : source(src) {}
 
@@ -216,6 +247,41 @@ struct Lexer {
     std::vector<Token> tokenize() {
         std::vector<Token> tokens;
         while (true) {
+            if (lineStart) {
+                int indent = 0;
+                while (peek() == ' ' || peek() == '\t' || peek() == '\r') {
+                    if (peek() == '\t') indent += 4;
+                    else if (peek() == ' ') ++indent;
+                    advance();
+                }
+                if (peek() == '#') {
+                    while (peek() != '\0' && peek() != '\n') advance();
+                    continue;
+                }
+                if (peek() == '\n' || peek() == '\0') {
+                    if (peek() == '\0') break;
+                    const int sl = line, sc = column;
+                    advance();
+                    tokens.push_back({TokKind::Newline, "\\n", 0, sl, sc});
+                    continue;
+                }
+                if (nesting == 0) {
+                    if (!started) {
+                        indents.back() = indent;
+                        started = true;
+                    }
+                    if (indent > indents.back()) {
+                        indents.push_back(indent);
+                        tokens.push_back({TokKind::Indent, "<indent>", 0, line, column});
+                    } else {
+                        while (indent < indents.back()) {
+                            indents.pop_back();
+                            tokens.push_back({TokKind::Dedent, "<dedent>", 0, line, column});
+                        }
+                    }
+                }
+                lineStart = false;
+            }
             const char c = peek();
             if (c == '\0') break;
             if (c == ' ' || c == '\t' || c == '\r') {
@@ -231,6 +297,7 @@ struct Lexer {
             if (c == '\n') {
                 advance();
                 tokens.push_back({TokKind::Newline, "\\n", 0, startLine, startCol});
+                if (nesting == 0) lineStart = true;
                 continue;
             }
             if (c == '"' || c == '\'') {
@@ -307,12 +374,12 @@ struct Lexer {
                 tokens.push_back({kind, text, 0, startLine, startCol});
             };
             switch (c) {
-                case '(': push(TokKind::LParen, "("); break;
-                case ')': push(TokKind::RParen, ")"); break;
-                case '[': push(TokKind::LBracket, "["); break;
-                case ']': push(TokKind::RBracket, "]"); break;
-                case '{': push(TokKind::LBrace, "{"); break;
-                case '}': push(TokKind::RBrace, "}"); break;
+                case '(': ++nesting; push(TokKind::LParen, "("); break;
+                case ')': nesting = std::max(0, nesting - 1); push(TokKind::RParen, ")"); break;
+                case '[': ++nesting; push(TokKind::LBracket, "["); break;
+                case ']': nesting = std::max(0, nesting - 1); push(TokKind::RBracket, "]"); break;
+                case '{': ++nesting; push(TokKind::LBrace, "{"); break;
+                case '}': nesting = std::max(0, nesting - 1); push(TokKind::RBrace, "}"); break;
                 case ',': push(TokKind::Comma, ","); break;
                 case ':': push(TokKind::Colon, ":"); break;
                 case '.': push(TokKind::Dot, "."); break;
@@ -336,6 +403,7 @@ struct Lexer {
                 case '-': push(TokKind::Minus, "-"); break;
                 case '*': push(TokKind::Star, "*"); break;
                 case '/': push(TokKind::Slash, "/"); break;
+                case '%': push(TokKind::Percent, "%"); break;
                 case '=':
                     if (peek() == '=') {
                         advance();
@@ -376,6 +444,10 @@ struct Lexer {
                          startCol, std::string(1, c));
             }
         }
+        while (indents.size() > 1) {
+            indents.pop_back();
+            tokens.push_back({TokKind::Dedent, "<dedent>", 0, line, column});
+        }
         tokens.push_back({TokKind::End, "", 0, line, column});
         return tokens;
     }
@@ -404,6 +476,7 @@ struct Expr {
         Unary,
         Binary,
         Call,
+        Index,
         Conditional,
     };
     Kind kind = Kind::Number;
@@ -424,21 +497,23 @@ struct Param {
     ExprPtr defaultValue;
 };
 
-struct MacroDef {
-    std::vector<Param> params;
-    ExprPtr body;
-    int line = 0;
-    int column = 0;
-};
-
 struct Stmt {
-    enum class Kind { Expression, Assign, Def };
+    enum class Kind { Expression, Assign, Def, For };
     Kind kind = Kind::Expression;
     int line = 0;
     int column = 0;
     std::string name;
     std::vector<Param> params;
     ExprPtr expr;
+    std::vector<Stmt> body;
+};
+
+struct MacroDef {
+    std::vector<Param> params;
+    ExprPtr body;
+    std::vector<Stmt> blockBody;
+    int line = 0;
+    int column = 0;
 };
 
 struct Parser {
@@ -493,10 +568,13 @@ struct Parser {
         while (true) {
             while (at(TokKind::Newline)) advance();
             if (at(TokKind::End)) break;
-            statements.push_back(parseStatement());
+            Stmt stmt = parseStatement();
+            const bool block = stmt.kind == Stmt::Kind::For ||
+                               (stmt.kind == Stmt::Kind::Def && !stmt.body.empty());
+            statements.push_back(std::move(stmt));
             if (at(TokKind::Newline)) {
                 while (at(TokKind::Newline)) advance();
-            } else if (!at(TokKind::End)) {
+            } else if (!at(TokKind::End) && !block) {
                 parseFail("expected newline or end of input after statement",
                           "newline", cur().text);
             }
@@ -531,10 +609,28 @@ struct Parser {
                 }
             }
             expect(TokKind::RParen, "')' after parameters");
+            if (match(TokKind::Colon)) {
+                stmt.body = parseBlock();
+                return stmt;
+            }
             if (!match(TokKind::Eq) && !match(TokKind::Arrow)) {
                 parseFail("expected '=' or '=>' before macro body", "=", cur().text);
             }
             stmt.expr = parseExpr();
+            return stmt;
+        }
+        if (atIdent("for")) {
+            advance();
+            stmt.kind = Stmt::Kind::For;
+            stmt.name = expect(TokKind::Ident, "loop variable name").text;
+            if (!matchIdent("in")) {
+                parseFail("expected 'in' after loop variable", "in", cur().text);
+            }
+            stmt.expr = parseExpr();
+            if (!match(TokKind::Colon)) {
+                parseFail("expected ':' after for header", ":", cur().text);
+            }
+            stmt.body = parseBlock();
             return stmt;
         }
         if (at(TokKind::Ident) && look(1).kind == TokKind::Eq) {
@@ -547,6 +643,28 @@ struct Parser {
         stmt.kind = Stmt::Kind::Expression;
         stmt.expr = parseExpr();
         return stmt;
+    }
+
+    std::vector<Stmt> parseBlock() {
+        while (at(TokKind::Newline)) advance();
+        expect(TokKind::Indent, "indented block");
+        std::vector<Stmt> statements;
+        while (true) {
+            while (at(TokKind::Newline)) advance();
+            if (at(TokKind::Dedent)) {
+                advance();
+                break;
+            }
+            if (at(TokKind::End)) break;
+            statements.push_back(parseStatement());
+            if (at(TokKind::Newline)) {
+                while (at(TokKind::Newline)) advance();
+            } else if (!at(TokKind::Dedent) && !at(TokKind::End)) {
+                parseFail("expected newline or dedent after statement", "newline",
+                          cur().text);
+            }
+        }
+        return statements;
     }
 
     ExprPtr makeExpr(Expr::Kind kind, int line, int column) {
@@ -663,7 +781,7 @@ struct Parser {
     }
     ExprPtr parseMultiplicative() {
         ExprPtr left = parseAmp();
-        while (at(TokKind::Star) || at(TokKind::Slash)) {
+        while (at(TokKind::Star) || at(TokKind::Slash) || at(TokKind::Percent)) {
             const Token op = advance();
             ExprPtr right = parseAmp();
             left = makeBinary(op.text, left, right, op.line, op.column);
@@ -688,7 +806,20 @@ struct Parser {
             node->a = std::move(operand);
             return node;
         }
-        return parsePrimary();
+        return parsePostfix();
+    }
+    ExprPtr parsePostfix() {
+        ExprPtr value = parsePrimary();
+        while (at(TokKind::LBracket)) {
+            const Token start = advance();
+            ExprPtr index = parseExpr();
+            expect(TokKind::RBracket, "']' after index");
+            auto node = makeExpr(Expr::Kind::Index, start.line, start.column);
+            node->a = value;
+            node->b = index;
+            value = node;
+        }
+        return value;
     }
     ExprPtr parsePrimary() {
         const Token tok = cur();
@@ -810,14 +941,14 @@ struct CallArgs {
     int column = 0;
 };
 
-static const char* kMaxListItems = nullptr;
+[[maybe_unused]] static const char* kMaxListItems = nullptr;
 constexpr std::size_t kListLimit = 10000;
 constexpr int kStatementLimit = 10000;
 constexpr int kMacroDepthLimit = 32;
 constexpr double kTimeLimitSeconds = 10.0;
 constexpr std::size_t kMeshFaceLimit = 500000;
 
-static std::string typeList() { return "number|string|bool|list|selection"; }
+[[maybe_unused]] static std::string typeList() { return "number|string|bool|list|selection"; }
 
 static const Value* findKw(const CallArgs& args, const std::string& name) {
     auto it = args.kw.find(name);
@@ -840,7 +971,7 @@ static void rejectUnknownKw(const CallArgs& args, const std::string& builtin,
     }
 }
 
-static const Value& requireValue(const Value* value, const CallArgs& args,
+[[maybe_unused]] static const Value& requireValue(const Value* value, const CallArgs& args,
                                  const std::string& builtin, const std::string& name) {
     if (value == nullptr) {
         raise("ARGUMENT_ERROR", builtin + " requires argument '" + name + "'",
@@ -887,7 +1018,7 @@ static std::string kwString(const CallArgs& args, const std::string& key,
     return fallback;
 }
 
-static bool kwBool(const CallArgs& args, const std::string& key, bool fallback,
+[[maybe_unused]] static bool kwBool(const CallArgs& args, const std::string& key, bool fallback,
                    bool* present = nullptr) {
     if (const Value* value = findKw(args, key)) {
         if (present) *present = true;
@@ -928,6 +1059,7 @@ static const std::vector<std::string>& allBuiltinNames();
 static Value evalExpr(const Expr& expr, EvalContext& ctx);
 static Value callBuiltin(const std::string& name, CallArgs args, EvalContext& ctx);
 static Value callMacro(const MacroDef& macro, CallArgs args, EvalContext& ctx);
+static Value evalStmt(const Stmt& stmt, EvalContext& ctx);
 
 static void tick(EvalContext& ctx, int line, int column) {
     ++ctx.statements;
@@ -984,7 +1116,7 @@ static bool lookupVariable(const std::string& name, EvalContext& ctx, Value& out
     return false;
 }
 
-static void assignVariable(const std::string& name, const Value& value, EvalContext& ctx) {
+[[maybe_unused]] static void assignVariable(const std::string& name, const Value& value, EvalContext& ctx) {
     if (!ctx.scopes.empty() || (!name.empty() && name[0] == '_')) {
         if (ctx.scopes.empty()) ctx.scopes.emplace_back();
         ctx.scopes.back()[name] = value;
@@ -1129,6 +1261,9 @@ static Value evalExpr(const Expr& expr, EvalContext& ctx) {
         case Expr::Kind::Identifier: {
             Value value;
             if (lookupVariable(expr.text, ctx, value)) return value;
+            if (expr.text == "pi" || expr.text == "PI") {
+                return Value(std::numbers::pi);
+            }
             if (ctx.doc.objects.count(expr.text) != 0) return Value(expr.text);
             std::vector<std::string> candidates = allBuiltinNames();
             for (const auto& [name, macro] : ctx.state.macros) {
@@ -1304,6 +1439,18 @@ static Value evalExpr(const Expr& expr, EvalContext& ctx) {
                           right.typeName(),
                       expr.line, expr.column);
             }
+            if (op == "%") {
+                if (left.isNumber() && right.isNumber()) {
+                    if (std::fabs(right.asNumber()) <= 1e-15) {
+                        raise("ARGUMENT_ERROR", "modulo by zero", expr.line, expr.column);
+                    }
+                    return Value(std::fmod(left.asNumber(), right.asNumber()));
+                }
+                raise("ARGUMENT_ERROR",
+                      "operator '%' expects numbers, got " + left.typeName() + " and " +
+                          right.typeName(),
+                      expr.line, expr.column);
+            }
             if (op == "&") {
                 raise("ARGUMENT_ERROR",
                       "operator '&' expects two selections or saved selection names",
@@ -1313,6 +1460,36 @@ static Value evalExpr(const Expr& expr, EvalContext& ctx) {
         }
         case Expr::Kind::Call:
             return evalCall(expr, ctx);
+        case Expr::Kind::Index: {
+            Value target = evalExpr(*expr.a, ctx);
+            Value indexValue = evalExpr(*expr.b, ctx);
+            if (!indexValue.isNumber()) {
+                raise("ARGUMENT_ERROR", "index must be a number, got " +
+                                            indexValue.typeName(),
+                      expr.line, expr.column, "number", indexValue.typeName());
+            }
+            int index = static_cast<int>(std::lround(indexValue.asNumber()));
+            if (target.isList()) {
+                const auto& list = target.asList();
+                if (index < 0) index += static_cast<int>(list.size());
+                if (index < 0 || static_cast<std::size_t>(index) >= list.size()) {
+                    raise("ARGUMENT_ERROR", "list index out of range", expr.line,
+                          expr.column);
+                }
+                return list[static_cast<std::size_t>(index)];
+            }
+            if (target.isString()) {
+                const std::string& text = target.asString();
+                if (index < 0) index += static_cast<int>(text.size());
+                if (index < 0 || static_cast<std::size_t>(index) >= text.size()) {
+                    raise("ARGUMENT_ERROR", "string index out of range", expr.line,
+                          expr.column);
+                }
+                return Value(std::string(1, text[static_cast<std::size_t>(index)]));
+            }
+            raise("ARGUMENT_ERROR", "cannot index " + target.typeName(), expr.line,
+                  expr.column, "list|string", target.typeName());
+        }
         case Expr::Kind::Conditional: {
             if (truthy(evalExpr(*expr.a, ctx))) return evalExpr(*expr.b, ctx);
             return evalExpr(*expr.c, ctx);
@@ -1382,10 +1559,63 @@ static Value callMacro(const MacroDef& macro, CallArgs args, EvalContext& ctx) {
                   args.line, args.column, "", key, suggestion);
         }
     }
-    Value result = evalExpr(*macro.body, ctx);
+    Value result = true;
+    if (!macro.blockBody.empty()) {
+        for (const Stmt& statement : macro.blockBody) result = evalStmt(statement, ctx);
+    } else {
+        result = evalExpr(*macro.body, ctx);
+    }
     ctx.scopes.pop_back();
     --ctx.macroDepth;
     return result;
+}
+
+static Value evalStmt(const Stmt& statement, EvalContext& ctx) {
+    if (statement.kind == Stmt::Kind::Def) {
+        auto macro = std::make_shared<MacroDef>();
+        macro->params = statement.params;
+        macro->body = statement.expr;
+        macro->blockBody = statement.body;
+        macro->line = statement.line;
+        macro->column = statement.column;
+        ctx.state.macros[statement.name] = std::move(macro);
+        return Value(statement.name);
+    }
+    if (statement.kind == Stmt::Kind::Assign) {
+        Value value = evalExpr(*statement.expr, ctx);
+        if (statement.name == "_") return value;
+        if (!statement.name.empty() && statement.name[0] == '_') {
+            if (ctx.scopes.empty()) ctx.scopes.emplace_back();
+            ctx.scopes.back()[statement.name] = value;
+        } else {
+            ctx.state.globals[statement.name] = value;
+        }
+        return value;
+    }
+    if (statement.kind == Stmt::Kind::For) {
+        Value iterable = evalExpr(*statement.expr, ctx);
+        auto iterate = [&](const Value& item) -> Value {
+            ctx.scopes.emplace_back();
+            ctx.scopes.back()[statement.name] = item;
+            tick(ctx, statement.line, statement.column);
+            Value last = true;
+            for (const Stmt& child : statement.body) last = evalStmt(child, ctx);
+            ctx.scopes.pop_back();
+            return last;
+        };
+        Value last = true;
+        if (iterable.isList()) {
+            for (const Value& item : iterable.asList()) last = iterate(item);
+        } else if (iterable.isSelection()) {
+            const Selection sel = iterable.asSelection();
+            for (int index : sel.indices) last = iterate(Value(static_cast<double>(index)));
+        } else {
+            raise("ARGUMENT_ERROR", "for loop expects a list, got " + iterable.typeName(),
+                  statement.line, statement.column, "list", iterable.typeName());
+        }
+        return last;
+    }
+    return evalExpr(*statement.expr, ctx);
 }
 
 // ---------------------------------------------------------------------------
@@ -1413,12 +1643,12 @@ static std::string resolveObjectKey(const Document& doc, std::string key) {
 }
 
 static SceneObject& requireObject(Document& doc, const std::string& name, int line,
-                                  int column, const std::string& what = "object") {
+                                  int column, std::string_view what = "object") {
     const std::string key = resolveObjectKey(doc, name);
     auto found = doc.objects.find(key);
     if (found == doc.objects.end()) {
         const std::string suggestion = nearestName(key, objectNames(doc));
-        raise("NOT_FOUND", what + " '" + name + "' does not exist", line, column,
+        raise("NOT_FOUND", std::string(what) + " '" + name + "' does not exist", line, column,
               "existing object name", name, suggestion, "object");
     }
     return found->second;
@@ -1512,7 +1742,7 @@ static Vec2 parseVec2Value(const Value& value, CallArgs& args, const std::string
     return {list[0].asNumber(), list.size() == 2 ? list[1].asNumber() : list[0].asNumber()};
 }
 
-static Vec3 parseVec3Arg(const CallArgs& args, std::size_t positional,
+[[maybe_unused]] static Vec3 parseVec3Arg(const CallArgs& args, std::size_t positional,
                          const std::string& name, const Vec3& fallback, bool required,
                          bool* present = nullptr) {
     if (const Value* kw = findKw(args, name)) {
@@ -1546,7 +1776,7 @@ static char parseAxis(const std::string& text, CallArgs& args, const std::string
           args.line, args.column, "x|y|z", text, nearestName(text, {"x", "y", "z"}));
 }
 
-static double parseAxisSign(const std::string& text, CallArgs& args) {
+[[maybe_unused]] static double parseAxisSign(const std::string& text, CallArgs& args) {
     (void)args;
     if (text == "-x" || text == "-y" || text == "-z") return -1.0;
     return 1.0;
@@ -1732,12 +1962,12 @@ static std::string stringArg(const CallArgs& args, std::size_t positional,
     return requireString(*value, args, key);
 }
 
-static Selection selectionFromArg(const Value& value, EvalContext& ctx, CallArgs& args,
+[[maybe_unused]] static Selection selectionFromArg(const Value& value, EvalContext& ctx, CallArgs& args,
                                   const std::string& role) {
     return requireSelection(value, ctx, args, role);
 }
 
-static const Value* takeSelectionArg(CallArgs& args, EvalContext& ctx,
+[[maybe_unused]] static const Value* takeSelectionArg(CallArgs& args, EvalContext& ctx,
                                      const std::string& builtin, Selection& sel,
                                      bool required) {
     (void)builtin;
@@ -1883,6 +2113,33 @@ static bool tryCore(const std::string& name, CallArgs& args, EvalContext& ctx,
         out = Value(unit);
         return true;
     }
+    if (name == "profile") {
+        rejectUnknownKw(args, name, {"profile", "name"});
+        std::string value = stringArg(args, 0, "profile", "", false);
+        if (value.empty()) value = stringArg(args, 0, "name", "", false);
+        const std::vector<std::string> profiles = {"prop", "vehicle", "building", "kit"};
+        if (std::find(profiles.begin(), profiles.end(), value) == profiles.end()) {
+            raise("ARGUMENT_ERROR", "unknown profile '" + value + "'", args.line,
+                  args.column, "prop|vehicle|building|kit", value);
+        }
+        ctx.doc.profile = value;
+        out = Value(value);
+        return true;
+    }
+    if (name == "intent") {
+        rejectUnknownKw(args, name, {"target", "intent", "value"});
+        const std::string target = consumeTarget(args, ctx, name);
+        SceneObject& object = requireObject(ctx.doc, target, args.line, args.column);
+        std::string value = stringArg(args, 0, "intent", "", false);
+        if (value.empty()) value = stringArg(args, 0, "value", "", false);
+        if (value.empty()) {
+            raise("ARGUMENT_ERROR", "intent requires a value such as \"seated\"",
+                  args.line, args.column, "seated", "missing");
+        }
+        object.tags.insert("intent:" + value);
+        out = Value(target);
+        return true;
+    }
     return false;
 }
 
@@ -1890,7 +2147,8 @@ static bool tryPrimitive(const std::string& name, CallArgs& args, EvalContext& c
                          Value& out) {
     const bool isPrimitive =
         name == "box" || name == "plane" || name == "circle" || name == "polygon" ||
-        name == "cylinder" || name == "cone" || name == "sphere" ||
+        name == "cylinder" || name == "cone" || name == "loft" ||
+        name == "revolve" || name == "sweep" || name == "sphere" ||
         name == "icosphere" || name == "torus";
     if (isPrimitive && !args.pos.empty() && args.pos[0].isString()) {
         if (args.kw.find("name") == args.kw.end()) args.kw["name"] = args.pos[0];
@@ -1997,7 +2255,8 @@ static bool tryPrimitive(const std::string& name, CallArgs& args, EvalContext& c
     if (name == "cone") {
         rejectUnknownKw(args, name,
                         {"name", "material", "at", "z0", "radius", "r", "height",
-                         "h", "sides", "segments", "caps", "cap"});
+                         "h", "sides", "segments", "caps", "cap", "top_radius",
+                         "top_r", "radius_top", "r_top"});
         double radius = 1.0, height = 1.0, sides = 16.0;
         if (!numberAlias(args, {"radius", "r"}, radius) && args.pos.size() > 0)
             radius = requireNumber(args.pos[0], args, "radius");
@@ -2007,10 +2266,162 @@ static bool tryPrimitive(const std::string& name, CallArgs& args, EvalContext& c
         numberAlias(args, {"sides", "segments"}, sides);
         bool cap = true;
         boolAlias(args, {"caps", "cap"}, cap);
+        double topRadius = 0.0;
+        numberAlias(args, {"top_radius", "top_r", "radius_top", "r_top"}, topRadius);
+        if (topRadius < 0.0) {
+            raise("ARGUMENT_ERROR", "top_radius cannot be negative", args.line, args.column);
+        }
         out = finishPrimitive(
             ctx, args, name,
             MeshKernel::makeCone(radius, height,
-                                 std::max(3, static_cast<int>(std::lround(sides))), cap));
+                                 std::max(3, static_cast<int>(std::lround(sides))), cap,
+                                 topRadius));
+        return true;
+    }
+    if (name == "loft") {
+        rejectUnknownKw(args, name,
+                        {"name", "material", "at", "z0", "sections", "rings", "circles",
+                         "radii", "z", "sides", "segments", "caps", "cap"});
+        const Value* sections = findKw(args, "sections");
+        if (sections == nullptr) sections = findKw(args, "rings");
+        if (sections == nullptr) sections = findKw(args, "circles");
+        if (sections == nullptr) sections = findKw(args, "radii");
+        if (sections == nullptr && !args.pos.empty()) sections = &args.pos[0];
+        if (sections == nullptr || !sections->isList() || sections->asList().size() < 2) {
+            raise("ARGUMENT_ERROR", "loft requires sections as a list of two or more rings",
+                  args.line, args.column);
+        }
+        const auto& raw = sections->asList();
+        const Value* zList = findKw(args, "z");
+        if (zList != nullptr && !zList->isList()) {
+            raise("ARGUMENT_ERROR", "loft z must be a list of heights", args.line,
+                  args.column);
+        }
+        if (zList != nullptr && zList->asList().size() != raw.size()) {
+            raise("ARGUMENT_ERROR", "loft z and radii must have the same length", args.line,
+                  args.column);
+        }
+        const int sides = std::max(3, intArg(args, 1, "sides", 16, false, name));
+        std::vector<std::vector<Vec3>> rings;
+        if (raw[0].isNumber() ||
+            (raw[0].isList() && !raw[0].asList().empty() && raw[0].asList()[0].isNumber() &&
+             raw[0].asList().size() == 2 && !raw[0].asList()[0].isList())) {
+            for (std::size_t i = 0; i < raw.size(); ++i) {
+                double z = static_cast<double>(i), r = 1.0;
+                if (raw[i].isNumber()) {
+                    r = raw[i].asNumber();
+                    if (zList != nullptr) {
+                        if (!zList->asList()[i].isNumber()) {
+                            raise("ARGUMENT_ERROR", "loft z values must be numbers", args.line,
+                                  args.column);
+                        }
+                        z = zList->asList()[i].asNumber();
+                    }
+                } else if (raw[i].isList() && raw[i].asList().size() == 2 &&
+                           raw[i].asList()[0].isNumber() && raw[i].asList()[1].isNumber()) {
+                    z = raw[i].asList()[0].asNumber();
+                    r = raw[i].asList()[1].asNumber();
+                } else {
+                    raise("ARGUMENT_ERROR", "loft sections must be radii or [z, radius] pairs",
+                          args.line, args.column);
+                }
+                if (r < 0.0) raise("ARGUMENT_ERROR", "loft radius cannot be negative",
+                                   args.line, args.column);
+                std::vector<Vec3> ring;
+                for (int s = 0; s < sides; ++s) {
+                    const double a = 2.0 * PI * s / sides;
+                    ring.push_back({r * std::cos(a), r * std::sin(a), z});
+                }
+                rings.push_back(std::move(ring));
+            }
+        } else {
+            for (const Value& section : raw) {
+                if (!section.isList()) {
+                    raise("ARGUMENT_ERROR", "loft ring must be a list of [x,y,z] points",
+                          args.line, args.column);
+                }
+                std::vector<Vec3> ring;
+                for (const Value& point : section.asList()) {
+                    ring.push_back(parseVec3Value(point, args, "loft point"));
+                }
+                if (ring.size() < 3) {
+                    raise("ARGUMENT_ERROR", "loft ring needs at least 3 points",
+                          args.line, args.column);
+                }
+                if (!rings.empty() && ring.size() != rings[0].size()) {
+                    raise("ARGUMENT_ERROR", "loft rings must all have the same point count",
+                          args.line, args.column);
+                }
+                rings.push_back(std::move(ring));
+            }
+        }
+        bool caps = true;
+        boolAlias(args, {"caps", "cap"}, caps);
+        out = finishPrimitive(ctx, args, name, MeshKernel::makeLoft(rings, caps));
+        return true;
+    }
+    if (name == "revolve") {
+        rejectUnknownKw(args, name,
+                        {"name", "material", "at", "z0", "profile", "points",
+                         "segments", "sides", "angle", "degrees", "caps", "cap",
+                         "closed", "close"});
+        const Value* profile =
+            findKw(args, "profile") ? findKw(args, "profile")
+                                    : (findKw(args, "points") ? findKw(args, "points")
+                                                              : (args.pos.empty() ? nullptr : &args.pos[0]));
+        if (profile == nullptr || !profile->isList() || profile->asList().size() < 2) {
+            raise("ARGUMENT_ERROR", "revolve requires profile as a list of [radius, z] points",
+                  args.line, args.column);
+        }
+        std::vector<Vec2> points;
+        for (const Value& item : profile->asList()) {
+            if (item.isList() && item.asList().size() == 2 &&
+                item.asList()[0].isNumber() && item.asList()[1].isNumber()) {
+                const double r = item.asList()[0].asNumber();
+                if (r < 0.0) raise("ARGUMENT_ERROR", "revolve radius cannot be negative",
+                                   args.line, args.column);
+                points.push_back({r, item.asList()[1].asNumber()});
+            } else {
+                raise("ARGUMENT_ERROR", "revolve profile points must be [radius, z] numbers",
+                      args.line, args.column);
+            }
+        }
+        const int segments = std::max(3, intArg(args, 1, "segments", 24, false, name));
+        double angle = doubleArg(args, 2, "angle", 360.0, false);
+        angle = doubleArg(args, 2, "degrees", angle, false);
+        bool caps = true;
+        boolAlias(args, {"caps", "cap"}, caps);
+        bool close = true;
+        boolAlias(args, {"closed", "close"}, close);
+        out = finishPrimitive(ctx, args, name,
+                              MeshKernel::makeRevolve(points, segments, angle, caps, close));
+        return true;
+    }
+    if (name == "sweep") {
+        rejectUnknownKw(args, name,
+                        {"name", "material", "at", "z0", "path", "points", "radius",
+                         "r", "sides", "segments", "caps", "cap"});
+        const Value* pathValue =
+            findKw(args, "path") ? findKw(args, "path")
+                                 : (findKw(args, "points") ? findKw(args, "points")
+                                                           : (args.pos.empty() ? nullptr : &args.pos[0]));
+        if (pathValue == nullptr || !pathValue->isList() || pathValue->asList().size() < 2) {
+            raise("ARGUMENT_ERROR", "sweep requires path as a list of two or more [x,y,z] points",
+                  args.line, args.column);
+        }
+        std::vector<Vec3> path;
+        for (const Value& item : pathValue->asList()) {
+            path.push_back(parseVec3Value(item, args, "sweep point"));
+        }
+        double radius = doubleArg(args, 1, "radius", 0.25, false);
+        numberAlias(args, {"r"}, radius);
+        if (radius <= 0.0) raise("ARGUMENT_ERROR", "sweep radius must be positive",
+                                 args.line, args.column);
+        const int sides = std::max(3, intArg(args, 2, "sides", 12, false, name));
+        bool caps = true;
+        boolAlias(args, {"caps", "cap"}, caps);
+        out = finishPrimitive(ctx, args, name,
+                              MeshKernel::makeSweep(path, radius, sides, caps));
         return true;
     }
     if (name == "sphere") {
@@ -2342,12 +2753,12 @@ static MeshKernel::EdgeSet edgeSetFromSelection(const Selection& sel,
     return result;
 }
 
-static Value makeFaceSelection(const std::string& object, const MeshKernel::FaceSet& faces) {
+[[maybe_unused]] static Value makeFaceSelection(const std::string& object, const MeshKernel::FaceSet& faces) {
     std::set<int> indices(faces.begin(), faces.end());
     return makeSelection("face", object, std::move(indices));
 }
 
-static Value makeEdgeSelection(const std::string& object, const MeshKernel::Mesh& mesh,
+[[maybe_unused]] static Value makeEdgeSelection(const std::string& object, const MeshKernel::Mesh& mesh,
                                const MeshKernel::EdgeSet& edges) {
     const MeshKernel::EdgeSet all = MeshKernel::allEdges(mesh);
     std::vector<MeshKernel::Edge> ordered(all.begin(), all.end());
@@ -2361,11 +2772,11 @@ static Value makeEdgeSelection(const std::string& object, const MeshKernel::Mesh
     return makeSelection("edge", object, std::move(indices));
 }
 
-static Value makeVertexSelection(const std::string& object, const std::set<int>& verts) {
+[[maybe_unused]] static Value makeVertexSelection(const std::string& object, const std::set<int>& verts) {
     return makeSelection("vertex", object, verts);
 }
 
-static bool validateFaceIndices(const MeshKernel::Mesh& mesh,
+[[maybe_unused]] static bool validateFaceIndices(const MeshKernel::Mesh& mesh,
                                 const std::set<int>& indices, CallArgs& args) {
     for (int index : indices) {
         if (index < 0 || static_cast<std::size_t>(index) >= mesh.faces.size()) {
@@ -3098,7 +3509,8 @@ static bool tryUv(const std::string& name, CallArgs& args, EvalContext& ctx,
                   Value& out) {
     if (name == "uv_unwrap" || name == "unwrap" || name == "uv_project") {
         rejectUnknownKw(args, name,
-                        {"target", "mode", "axis", "scale", "offset", "selection"});
+                        {"target", "mode", "axis", "scale", "offset", "selection",
+                         "pack", "padding"});
         Selection uvSel;
         const bool hasUvSel = consumeSelection(args, ctx, uvSel);
         if (hasUvSel) {
@@ -3144,6 +3556,43 @@ static bool tryUv(const std::string& name, CallArgs& args, EvalContext& ctx,
             for (std::size_t i = 0; i < object.mesh.faces.size(); ++i) {
                 if (uvSel.indices.count(static_cast<int>(i)) == 0) {
                     object.mesh.faces[i].uvs = savedUVs[i];
+                }
+            }
+        }
+        const Value* packValue = findKw(args, "pack");
+        const bool pack = packValue != nullptr && packValue->isBool() && packValue->asBool();
+        if (pack) {
+            double padding = 0.02;
+            if (const Value* pv = findKw(args, "padding")) {
+                padding = requireNumber(*pv, args, "padding");
+                if (padding < 0.0 || padding > 0.49) {
+                    raise("ARGUMENT_ERROR", "padding must be between 0 and 0.49",
+                          args.line, args.column, "0..0.49", std::to_string(padding));
+                }
+            }
+            double minU = 1e300, minV = 1e300, maxU = -1e300, maxV = -1e300;
+            for (const auto& face : object.mesh.faces) {
+                for (const auto& uv : face.uvs) {
+                    minU = std::min(minU, uv.x);
+                    maxU = std::max(maxU, uv.x);
+                    minV = std::min(minV, uv.y);
+                    maxV = std::max(maxV, uv.y);
+                }
+            }
+            const double spanU = maxU - minU;
+            const double spanV = maxV - minV;
+            const double span = std::max(spanU, spanV);
+            if (span > 1e-12) {
+                const double fit = (1.0 - 2.0 * padding) / span;
+                const double offU = padding + ((1.0 - 2.0 * padding) - spanU * fit) * 0.5 -
+                                    minU * fit;
+                const double offV = padding + ((1.0 - 2.0 * padding) - spanV * fit) * 0.5 -
+                                    minV * fit;
+                for (auto& face : object.mesh.faces) {
+                    for (auto& uv : face.uvs) {
+                        uv.x = uv.x * fit + offU;
+                        uv.y = uv.y * fit + offV;
+                    }
                 }
             }
         }
@@ -3254,6 +3703,30 @@ static bool tryUv(const std::string& name, CallArgs& args, EvalContext& ctx,
 
 static bool tryModifiers(const std::string& name, CallArgs& args, EvalContext& ctx,
                          Value& out) {
+    if (name == "smooth" || name == "flat" || name == "auto_smooth" ||
+        name == "shade_smooth" || name == "shade_flat") {
+        rejectUnknownKw(args, name, {"target", "selection", "faces", "angle", "degrees"});
+        const std::string target = consumeTarget(args, ctx, name);
+        SceneObject& object = requireObject(ctx.doc, target, args.line, args.column);
+        MeshKernel::FaceSet mask;
+        const MeshKernel::FaceSet* maskPtr = nullptr;
+        Selection sel;
+        if (consumeSelection(args, ctx, sel)) {
+            validateSelection(sel, ctx.doc, target, "face", args);
+            mask = faceSetFromSelection(sel, object.mesh, args);
+            maskPtr = &mask;
+        }
+        if (name == "auto_smooth") {
+            double angle = doubleArg(args, 0, "angle", 30.0, false);
+            numberAlias(args, {"degrees"}, angle);
+            MeshKernel::autoSmooth(object.mesh, angle, maskPtr);
+        } else {
+            const bool enable = name != "flat" && name != "shade_flat";
+            MeshKernel::setSmooth(object.mesh, enable, maskPtr);
+        }
+        out = Value(target);
+        return true;
+    }
     if (name == "add_modifier" || name == "mod") {
         rejectUnknownKw(args, name,
                         {"target", "type", "name", "amount", "segments", "levels",
@@ -3512,6 +3985,35 @@ static bool tryScene(const std::string& name, CallArgs& args, EvalContext& ctx,
         SceneObject copy = source;
         copy.name = next;
         copy.parent.clear();
+        ctx.doc.objects[next] = std::move(copy);
+        out = Value(setCurrentObject(ctx, next));
+        return true;
+    }
+    if (name == "inst" || name == "instance") {
+        rejectUnknownKw(args, name, {"name", "source", "position"});
+        std::string next = stringArg(args, 0, "name", "", false);
+        std::string sourceName = stringArg(args, 1, "source", "", false);
+        if (next.empty() || sourceName.empty()) {
+            raise("ARGUMENT_ERROR", "inst expects a new object name and a source object",
+                  args.line, args.column, "inst(\"copy\", \"prototype\")", "missing");
+        }
+        if (next == sourceName) {
+            raise("ALREADY_EXISTS", "instance source and name must differ",
+                  args.line, args.column, "unique name", next);
+        }
+        const SceneObject& source =
+            requireObject(ctx.doc, sourceName, args.line, args.column);
+        if (ctx.doc.objects.count(next) != 0) {
+            raise("ALREADY_EXISTS", "object '" + next + "' already exists",
+                  args.line, args.column, "unique name", next);
+        }
+        SceneObject copy = source;
+        copy.name = next;
+        copy.parent.clear();
+        if (const Value* pv = findKw(args, "position")) {
+            const Vec3 offset = parseVec3Value(*pv, args, "position");
+            for (Vec3& position : copy.mesh.positions) position = position + offset;
+        }
         ctx.doc.objects[next] = std::move(copy);
         out = Value(setCurrentObject(ctx, next));
         return true;
@@ -3873,13 +4375,185 @@ static bool tryScene(const std::string& name, CallArgs& args, EvalContext& ctx,
         out = Value(true);
         return true;
     }
+    if (name == "str" || name == "string") {
+        rejectUnknownKw(args, name, {"value"});
+        const Value* value = findKw(args, "value");
+        if (value == nullptr && !args.pos.empty()) value = &args.pos[0];
+        if (value == nullptr) {
+            raise("ARGUMENT_ERROR", name + " expects a value", args.line, args.column);
+        }
+        out = Value(valueToString(*value));
+        return true;
+    }
+    if (name == "format") {
+        rejectUnknownKw(args, name, {"template", "text", "value"});
+        const Value* tmpl = findKw(args, "template");
+        if (tmpl == nullptr) tmpl = findKw(args, "text");
+        if (tmpl == nullptr && !args.pos.empty()) tmpl = &args.pos[0];
+        if (tmpl == nullptr || !tmpl->isString()) {
+            raise("ARGUMENT_ERROR", "format expects a template string", args.line,
+                  args.column, "string");
+        }
+        const std::string& pattern = tmpl->asString();
+        std::string result;
+        std::size_t autoIndex = 0;
+        std::size_t valueIndex = 0;
+        auto nextValue = [&]() -> const Value* {
+            if (1 + valueIndex < args.pos.size()) return &args.pos[1 + valueIndex++];
+            return nullptr;
+        };
+        for (std::size_t i = 0; i < pattern.size(); ++i) {
+            if (pattern[i] == '%' && i + 1 < pattern.size()) {
+                std::size_t j = i + 1;
+                std::string precision;
+                if (pattern[j] == '.') {
+                    ++j;
+                    while (j < pattern.size() &&
+                           std::isdigit(static_cast<unsigned char>(pattern[j]))) {
+                        precision.push_back(pattern[j++]);
+                    }
+                }
+                while (j < pattern.size() && (pattern[j] == 'l' || pattern[j] == 'h')) ++j;
+                if (j < pattern.size() &&
+                    (pattern[j] == 's' || pattern[j] == 'd' || pattern[j] == 'i' ||
+                     pattern[j] == 'f' || pattern[j] == 'g')) {
+                    const char spec = pattern[j];
+                    const Value* value = nextValue();
+                    if (spec == 'f') {
+                        const double number = value != nullptr && value->isNumber()
+                                                  ? value->asNumber()
+                                                  : 0.0;
+                        char buffer[64];
+                        const std::string fmt = "%." + (precision.empty() ? std::string("6") : precision) + "f";
+                        std::snprintf(buffer, sizeof(buffer), fmt.c_str(), number);
+                        result += buffer;
+                    } else if (spec == 'd' || spec == 'i') {
+                        const double number = value != nullptr && value->isNumber()
+                                                  ? value->asNumber()
+                                                  : 0.0;
+                        result += std::to_string(static_cast<long long>(std::llround(number)));
+                    } else if (spec == 'g') {
+                        const double number = value != nullptr && value->isNumber()
+                                                  ? value->asNumber()
+                                                  : 0.0;
+                        result += valueToString(Value(number));
+                    } else if (value != nullptr) {
+                        result += valueToString(*value);
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+            if (pattern[i] == '{') {
+                const std::size_t close = pattern.find('}', i + 1);
+                if (close != std::string::npos) {
+                    const std::string inner = pattern.substr(i + 1, close - i - 1);
+                    std::size_t index = autoIndex++;
+                    if (!inner.empty()) {
+                        try { index = static_cast<std::size_t>(std::stoul(inner)); }
+                        catch (const std::exception&) { index = autoIndex - 1; }
+                    }
+                    if (1 + index < args.pos.size()) {
+                        result += valueToString(args.pos[1 + index]);
+                    } else {
+                        result += "{}";
+                    }
+                    i = close;
+                    continue;
+                }
+            }
+            result.push_back(pattern[i]);
+        }
+        out = Value(result);
+        return true;
+    }
+    if (name == "sin" || name == "cos" || name == "tan" || name == "asin" ||
+        name == "acos" || name == "atan" || name == "sqrt" || name == "abs" ||
+        name == "floor" || name == "ceil" || name == "round" || name == "radians" ||
+        name == "degrees" || name == "sign") {
+        rejectUnknownKw(args, name, {"x", "value"});
+        const Value* value = findKw(args, "x");
+        if (value == nullptr) value = findKw(args, "value");
+        if (value == nullptr && !args.pos.empty()) value = &args.pos[0];
+        if (value == nullptr) {
+            raise("ARGUMENT_ERROR", name + " requires a number", args.line, args.column);
+        }
+        const double x = requireNumber(*value, args, name);
+        double r = 0.0;
+        if (name == "sin") r = std::sin(x);
+        else if (name == "cos") r = std::cos(x);
+        else if (name == "tan") r = std::tan(x);
+        else if (name == "asin") r = std::asin(x);
+        else if (name == "acos") r = std::acos(x);
+        else if (name == "atan") r = std::atan(x);
+        else if (name == "sqrt") {
+            if (x < 0.0) raise("ARGUMENT_ERROR", "sqrt of negative number", args.line,
+                               args.column);
+            r = std::sqrt(x);
+        } else if (name == "abs") r = std::fabs(x);
+        else if (name == "floor") r = std::floor(x);
+        else if (name == "ceil") r = std::ceil(x);
+        else if (name == "round") r = std::round(x);
+        else if (name == "radians") r = x * std::numbers::pi / 180.0;
+        else if (name == "degrees") r = x * 180.0 / std::numbers::pi;
+        else r = (x > 0.0 ? 1.0 : (x < 0.0 ? -1.0 : 0.0));
+        out = Value(r);
+        return true;
+    }
+    if (name == "pi") {
+        rejectUnknownKw(args, name, {});
+        out = Value(std::numbers::pi);
+        return true;
+    }
+    if (name == "atan2" || name == "pow" || name == "min" || name == "max" ||
+        name == "lerp") {
+        rejectUnknownKw(args, name, {"a", "b", "x", "y", "z", "t"});
+        auto numberAt = [&](std::size_t index, const char* key) -> double {
+            if (const Value* kw = findKw(args, key)) return requireNumber(*kw, args, key);
+            if (index < args.pos.size()) return requireNumber(args.pos[index], args, key);
+            raise("ARGUMENT_ERROR", name + " requires two numbers", args.line, args.column);
+        };
+        double r = 0.0;
+        if (name == "pow") {
+            r = std::pow(numberAt(0, "x"), numberAt(1, "y"));
+        } else if (name == "atan2") {
+            r = std::atan2(numberAt(0, "y"), numberAt(1, "x"));
+        } else if (name == "min" || name == "max") {
+            if (args.pos.size() == 1 && args.pos[0].isList()) {
+                const auto& list = args.pos[0].asList();
+                if (list.empty()) raise("ARGUMENT_ERROR", name + " requires values",
+                                        args.line, args.column);
+                r = requireNumber(list[0], args, name);
+                for (const Value& item : list) {
+                    const double v = requireNumber(item, args, name);
+                    r = name == "min" ? std::min(r, v) : std::max(r, v);
+                }
+            } else {
+                r = numberAt(0, "a");
+                const double b = numberAt(1, "b");
+                r = name == "min" ? std::min(r, b) : std::max(r, b);
+            }
+        } else {
+            const double a = numberAt(0, "a");
+            const double b = numberAt(1, "b");
+            const Value* tv = findKw(args, "t");
+            if (tv == nullptr && args.pos.size() > 2) tv = &args.pos[2];
+            if (tv == nullptr) raise("ARGUMENT_ERROR", "lerp requires a, b, and t",
+                                     args.line, args.column);
+            const double t = requireNumber(*tv, args, "t");
+            r = a + (b - a) * t;
+        }
+        out = Value(r);
+        return true;
+    }
     return false;
 }
 
 static const std::vector<std::string>& allBuiltinNames() {
     static const std::vector<std::string> names = {
         "box",          "plane",        "circle",      "polygon",
-        "cylinder",     "cone",         "sphere",      "icosphere",
+        "cylinder",     "cone",         "loft",        "revolve",
+        "sweep",        "sphere",       "icosphere",
         "torus",        "move",         "translate",   "rot",
         "on",
         "rotate",       "scale",        "mirror",      "align",
@@ -3895,13 +4569,22 @@ static const std::vector<std::string>& allBuiltinNames() {
         "remove_modifier", "update_modifier", "reorder_modifier",
         "toggle_modifier", "modifiers", "list_modifiers",
         "boolean",      "rename",       "rename_object", "duplicate",
+        "inst",         "instance",
         "delete_object", "remove",      "delete",      "parent",
         "set_parent",   "unparent",     "tag",         "untag",
         "visible",      "set_visible",  "collection",  "lod",
         "collision",    "make_collision", "validate",  "stats",
         "checkpoint",   "undo",         "redo",        "rollback",
         "reset",        "range",        "len",         "expect",
+        "str",          "string",       "format",      "sin",
+        "cos",          "tan",          "asin",        "acos",
+        "atan",         "atan2",        "sqrt",        "pow",
+        "abs",          "min",          "max",         "floor",
+        "ceil",         "round",        "lerp",        "pi",
+        "radians",      "degrees",      "sign",
         "units",        "save",         "recall",      "get_selection",
+        "profile",      "intent",       "smooth",      "flat",
+        "shade_smooth", "shade_flat",   "auto_smooth",
     };
     return names;
 }
@@ -3958,34 +4641,7 @@ EvalOutcome evaluate(const std::string& source, Document& document,
         ctx.currentObject = state.currentObject;
         Value last;
         for (const Stmt& statement : program) {
-            if (statement.kind == Stmt::Kind::Def) {
-                auto macro = std::make_shared<MacroDef>();
-                macro->params = statement.params;
-                macro->body = statement.expr;
-                state.macros[statement.name] = std::move(macro);
-                last = Value(statement.name);
-                continue;
-            }
-            if (statement.kind == Stmt::Kind::Assign) {
-                Value value = evalExpr(*statement.expr, ctx);
-                if (!statement.name.empty() && statement.name[0] == '_' &&
-                    statement.name != "_") {
-                    // Names beginning with '_' are local to the current scope.
-                }
-                if (statement.name == "_") {
-                    last = value;
-                    continue;
-                }
-                if (!statement.name.empty() && statement.name[0] == '_') {
-                    if (ctx.scopes.empty()) ctx.scopes.emplace_back();
-                    ctx.scopes.back()[statement.name] = value;
-                } else {
-                    state.globals[statement.name] = value;
-                }
-                last = value;
-                continue;
-            }
-            last = evalExpr(*statement.expr, ctx);
+            last = evalStmt(statement, ctx);
         }
         state.currentObject = ctx.currentObject;
         outcome.ok = true;

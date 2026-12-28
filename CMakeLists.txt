@@ -54,6 +54,9 @@ target_include_directories(hypr3d_lib PUBLIC
     $<INSTALL_INTERFACE:include>
 )
 
+find_package(ZLIB REQUIRED)
+target_link_libraries(hypr3d_lib PUBLIC ZLIB::ZLIB)
+
 if(HYPR3D_ENABLE_VULKAN)
     target_compile_definitions(hypr3d_lib PUBLIC HYPR3D_ENABLE_VULKAN=1)
 else()

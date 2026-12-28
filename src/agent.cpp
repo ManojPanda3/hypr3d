@@ -261,15 +261,15 @@ const std::map<std::string, std::string>& specTexts() {
         {"game",
          "Game ops: lod(\"base\", ratios=[0.5,0.25], preserve_uv=true) creates lod_N objects by monotonic decimation; collision(\"name\", type=\"box\"|\"convex\"|\"mesh\") creates a collision proxy for the current/target object; expect(condition, \"message\") asserts a budget and rolls back on failure; triangulate before export as needed."},
         {"render",
-         "render writes an RGBA PNG: views quad, front, back, left, right, top, bottom, iso; modes shaded, clay, wire, uv, normals, material_id, section; size 16..4096; transparent background; orthographic default or perspective; target object framing; section_axis x|y|z and section_pos clip the positive side. CPU backend is always available."},
+         "render writes an RGBA PNG: views quad, front, back, left, right, top, bottom, iso; modes shaded, clay, wire, uv, normals, material_id, section; size 16..4096; background dark|studio (studio adds a bright neutral studio and soft ground shadow); smooth=true|false normal shading; transparent background; orthographic default or perspective; target object framing; section_axis x|y|z and section_pos clip the positive side. CPU backend is always available."},
         {"io",
-         "export writes atomically: glb (binary glTF 2.0), gltf (embedded base64 buffer), obj, stl (binary), stl_ascii, native (.hypr3d JSON). Import OBJ and native with create(source=\"path\") or create(path=\"path\"). All paths resolve inside the session root; traversal and absolute paths outside root are rejected."},
+         "export writes atomically: glb (binary glTF 2.0), gltf (embedded base64 buffer), obj, stl (binary), stl_ascii, native (.hypr3d JSON). glTF/GLB convert Z-up to Y-up by default (y_up=false keeps Z-up) and share identical meshes via instancing (instance=false disables it). Import OBJ and native with create(source=\"path\") or create(path=\"path\"). All paths resolve inside the session root; traversal and absolute paths outside root are rejected."},
         {"limits",
          "Limits per call: at most 10,000 statements, 500,000 faces per object, 10,000 list items, macro recursion depth 32, 10 second evaluation budget and a best-effort 512 MB allocation budget. Violations return LIMIT_EXCEEDED cleanly."},
         {"stdlib",
-         "Primitives: box, plane, circle/polygon, cylinder, cone, sphere, icosphere, torus. Transforms: move/translate, rot/rotate, scale, mirror, align, on, snap, align_z0. Edits: extrude, inset, bevel, subdivide, triangulate, join, separate, flip, recalc_normals. Material/UV/selection/modifier/game operations are documented in their topics."},
+         "Primitives: box, plane, circle/polygon, cylinder, cone (optional top_radius for frustums), loft, revolve, sweep, sphere, icosphere, torus. Math: sin, cos, tan, atan2, sqrt, pow, abs, min, max, lerp, pi; str/format and list indexing. Directives: profile(\"vehicle\"|\"prop\"|\"building\"|\"kit\") and intent(\"seated\"). Transforms: move/translate, rot/rotate, scale, mirror, align, on, snap, align_z0. Edits: extrude, inset, bevel, subdivide, triangulate, join, separate, flip, recalc_normals. Material/UV/selection/modifier/game operations are documented in their topics."},
         {"grammar",
-         "v0.1 explanatory note: Hypr-Pipe accepts newline-separated statements of assignments, def macros, expressions, function calls with positional/keyword arguments, lists and comprehensions, if/else conditionals, binary arithmetic/comparison/logical operators, selection operators | & -, and pipe chains expr | call(...). A formal GBNF grammar is deferred beyond v0.1."},
+         "v0.1 explanatory note: Hypr-Pipe accepts statements of assignments, single-expression def macros and indented multi-line def/for/if blocks, expressions, function calls with positional/keyword arguments, lists, indexing and comprehensions, if/else conditionals, binary arithmetic/comparison/logical operators (including %), selection operators | & -, and pipe chains expr | call(...). A formal GBNF grammar is deferred beyond v0.1."},
         {"skill",
          "Workflow for agents: use create to add a named primitive or material, update to transform/assign materials/edit modifier stacks, run Hypr-Pipe for batch modeling and assertions, read with checks:true to validate, render to PNG for visual inspection, and export to GLB/glTF/OBJ/STL/native. Always name objects, assign materials and UVs, place geometry on z=0, and finish with read(checks:true) before export."}
     };
@@ -346,6 +346,8 @@ Json::Value toolDefinitions() {
         {"target", schemaType("string")},
         {"view", schemaEnum(views)},
         {"mode", schemaEnum(modes)},
+        {"background", schemaEnum({"dark", "studio"})},
+        {"smooth", schemaType("boolean")},
         {"size", schemaType("integer")},
         {"perspective", schemaType("boolean")},
         {"transparent", schemaType("boolean")},
@@ -362,6 +364,8 @@ Json::Value toolDefinitions() {
         {"path", schemaType("string")},
         {"target", schemaType("string")},
         {"triangulate", schemaType("boolean")},
+        {"y_up", schemaType("boolean")},
+        {"instance", schemaType("boolean")},
         {"units", schemaEnum(units)}
     }, {"format", "path"}));
     tools.push(exportTool);
@@ -1454,7 +1458,7 @@ Json::Value Session::run(const Json::Value& args) {
 
 Json::Value Session::render(const Json::Value& args) {
     Json::Value err;
-    if (!rejectUnknown(args, {"path", "target", "view", "mode", "size", "perspective",
+    if (!rejectUnknown(args, {"path", "target", "view", "mode", "background", "smooth", "size", "perspective",
                               "transparent", "section_axis", "section_pos"}, "render", err)) return err;
     std::string path;
     Json::Value reqErr;
@@ -1490,6 +1494,17 @@ Json::Value Session::render(const Json::Value& args) {
         if (size < 16 || size > 4096) return fail("INVALID_REQUEST", "'size' must be between 16 and 4096");
         opts.width = size;
         opts.height = size;
+    }
+    if (const Json::Value* v = args.find("background"); v) {
+        if (!v->isString()) return fail("INVALID_REQUEST", "'background' must be a string");
+        opts.background = v->asString();
+        if (opts.background != "dark" && opts.background != "studio") {
+            return fail("INVALID_REQUEST", "unknown background '" + opts.background + "'");
+        }
+    }
+    if (const Json::Value* v = args.find("smooth"); v) {
+        if (!v->isBool()) return fail("INVALID_REQUEST", "'smooth' must be a boolean");
+        opts.smooth = v->asBool();
     }
     if (const Json::Value* v = args.find("perspective"); v) {
         if (!v->isBool()) return fail("INVALID_REQUEST", "'perspective' must be a boolean");
@@ -1548,7 +1563,7 @@ Json::Value Session::render(const Json::Value& args) {
 
 Json::Value Session::exportFile(const Json::Value& args) {
     Json::Value err;
-    if (!rejectUnknown(args, {"format", "path", "target", "triangulate", "units"}, "export", err)) return err;
+    if (!rejectUnknown(args, {"format", "path", "target", "triangulate", "units", "y_up", "instance"}, "export", err)) return err;
     std::string format, path;
     Json::Value reqErr;
     if (!requireStringField(args, "format", format, reqErr)) {
@@ -1581,6 +1596,14 @@ Json::Value Session::exportFile(const Json::Value& args) {
             return fail("INVALID_REQUEST", "invalid units '" + units + "'");
         }
         opts.units = units;
+    }
+    if (const Json::Value* v = args.find("y_up"); v) {
+        if (!v->isBool()) return fail("INVALID_REQUEST", "'y_up' must be a boolean");
+        opts.yUp = v->asBool();
+    }
+    if (const Json::Value* v = args.find("instance"); v) {
+        if (!v->isBool()) return fail("INVALID_REQUEST", "'instance' must be a boolean");
+        opts.instance = v->asBool();
     }
     std::string resolvedPath;
     std::string ioError;

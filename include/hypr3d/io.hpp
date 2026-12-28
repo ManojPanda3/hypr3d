@@ -11,6 +11,8 @@ struct Options {
     bool triangulate = false;
     std::string units;       // mm|cm|m|in|ft; empty keeps document scale
     std::string target;      // optional single object filter
+    bool yUp = true;         // convert Z-up geometry/sockets to glTF Y-up (gltf/glb)
+    bool instance = true;    // share identical meshes between glTF nodes
 };
 
 struct Result {

@@ -191,6 +191,105 @@ Mesh csgToMesh(const std::vector<CsgPolygon>& polygons,
     return result;
 }
 
+Mesh triangulateCsgMesh(const Mesh& input) {
+    Mesh result;
+    result.materials = input.materials;
+    if (result.materials.empty()) result.materials.push_back(Material{});
+    if (input.positions.empty()) return result;
+    result.positions = input.positions;
+    Vec3 lo = input.positions.front();
+    Vec3 hi = input.positions.front();
+    for (const Vec3& p : input.positions) {
+        lo.x = std::min(lo.x, p.x);
+        lo.y = std::min(lo.y, p.y);
+        lo.z = std::min(lo.z, p.z);
+        hi.x = std::max(hi.x, p.x);
+        hi.y = std::max(hi.y, p.y);
+        hi.z = std::max(hi.z, p.z);
+    }
+    const double scale = std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z, 1e-4});
+    const double tol = scale * 1e-6;
+    const double tol2 = tol * tol;
+    for (const Face& face : input.faces) {
+        if (face.vertices.size() < 3) continue;
+        std::vector<int> expanded;
+        std::vector<Vec2> expandedUv;
+        const std::size_t n = face.vertices.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            const int a = face.vertices[i];
+            const int b = face.vertices[(i + 1) % n];
+            const Vec3& pa = input.positions[static_cast<std::size_t>(a)];
+            const Vec3& pb = input.positions[static_cast<std::size_t>(b)];
+            const Vec2 ua = i < face.uvs.size() ? face.uvs[i] : Vec2{};
+            const Vec2 ub = i + 1 < face.uvs.size()
+                                ? face.uvs[i + 1]
+                                : (face.uvs.empty() ? Vec2{} : face.uvs[i]);
+            expanded.push_back(a);
+            expandedUv.push_back(ua);
+            const Vec3 ab = pb - pa;
+            const double len2 = ab.lengthSquared();
+            if (len2 <= tol2) continue;
+            std::vector<std::pair<double, int>> cuts;
+            for (std::size_t vi = 0; vi < input.positions.size(); ++vi) {
+                if (static_cast<int>(vi) == a || static_cast<int>(vi) == b) continue;
+                const Vec3& p = input.positions[vi];
+                const double t = (p - pa).dot(ab) / len2;
+                if (t <= 1e-6 || t >= 1.0 - 1e-6) continue;
+                const Vec3 closest = pa + ab * t;
+                if ((p - closest).lengthSquared() > tol2) continue;
+                cuts.emplace_back(t, static_cast<int>(vi));
+            }
+            std::sort(cuts.begin(), cuts.end(),
+                      [](const auto& left, const auto& right) {
+                          if (left.first != right.first) return left.first < right.first;
+                          return left.second < right.second;
+                      });
+            int last = a;
+            for (const auto& cut : cuts) {
+                if (cut.second == last) continue;
+                bool duplicate = false;
+                for (const int existing : expanded) {
+                    if (existing == cut.second) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (duplicate) continue;
+                expanded.push_back(cut.second);
+                expandedUv.push_back(lerp(ua, ub, cut.first));
+                last = cut.second;
+            }
+        }
+        if (expanded.size() < 3) continue;
+        Vec3 center{};
+        Vec2 centerUv{};
+        for (std::size_t i = 0; i < expanded.size(); ++i) {
+            center = center + input.positions[static_cast<std::size_t>(expanded[i])];
+            centerUv = centerUv + expandedUv[i];
+        }
+        center = center / static_cast<double>(expanded.size());
+        centerUv = centerUv / static_cast<double>(expanded.size());
+        const int centerIndex = static_cast<int>(result.positions.size());
+        result.positions.push_back(center);
+        const std::size_t en = expanded.size();
+        for (std::size_t i = 0; i < en; ++i) {
+            const int a = expanded[i];
+            const int b = expanded[(i + 1) % en];
+            const Vec3& pa = input.positions[static_cast<std::size_t>(a)];
+            const Vec3& pb = input.positions[static_cast<std::size_t>(b)];
+            if ((pa - center).cross(pb - center).lengthSquared() <= tol2 * tol2) continue;
+            Face triangle;
+            triangle.vertices = {centerIndex, a, b};
+            triangle.uvs = {centerUv, expandedUv[i], expandedUv[(i + 1) % en]};
+            triangle.material_slot = face.material_slot;
+            triangle.smooth = face.smooth;
+            result.faces.push_back(std::move(triangle));
+        }
+    }
+    result.seams = {};
+    return result;
+}
+
 constexpr double CSG_EPSILON = 1e-6;
 
 void splitPolygon(const Vec3& normal, double w, const CsgPolygon& polygon,
@@ -673,7 +772,7 @@ Mesh booleanMesh(const Mesh& a, const Mesh& b, const std::string& op,
         aNode.build(bNode.allPolygons());
         aNode.invert();
     }
-    Mesh result = csgToMesh(aNode.allPolygons(), a.materials);
+    Mesh result = triangulateCsgMesh(csgToMesh(aNode.allPolygons(), a.materials));
     if (result.faces.empty()) {
         setError(error, "boolean produced an empty mesh");
         return a;

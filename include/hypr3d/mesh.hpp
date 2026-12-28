@@ -74,7 +74,13 @@ Mesh makeBox(double width, double depth, double height,
 Mesh makePlane(double width, double depth, int segmentsX = 1, int segmentsY = 1);
 Mesh makePolygon(int sides, double radius, bool filled = true);
 Mesh makeCylinder(double radius, double height, int sides = 16, bool caps = true);
-Mesh makeCone(double radius, double height, int sides = 16, bool cap = true);
+Mesh makeCone(double radius, double height, int sides = 16, bool cap = true,
+              double topRadius = 0.0);
+Mesh makeLoft(const std::vector<std::vector<Vec3>>& rings, bool caps = true);
+Mesh makeRevolve(const std::vector<Vec2>& profile, int segments = 24,
+                 double angleDegrees = 360.0, bool caps = true, bool close = true);
+Mesh makeSweep(const std::vector<Vec3>& path, double radius, int sides = 12,
+               bool caps = true);
 Mesh makeSphere(double radius, int segments = 16, int rings = 8);
 Mesh makeIcosphere(double radius, int subdivisions = 1);
 Mesh makeTorus(double majorRadius, double minorRadius,
@@ -85,6 +91,8 @@ Vec3 faceNormal(const Mesh& mesh, int faceIndex);
 double faceArea(const Mesh& mesh, int faceIndex);
 Vec3 faceCentroid(const Mesh& mesh, int faceIndex);
 std::vector<std::vector<Vec3>> computeCornerNormals(const Mesh& mesh);
+void setSmooth(Mesh& mesh, bool smooth, const FaceSet* faces = nullptr);
+void autoSmooth(Mesh& mesh, double angleDegrees, const FaceSet* faces = nullptr);
 MeshStats computeStats(const Mesh& mesh);
 
 // --- Selection ---------------------------------------------------------------

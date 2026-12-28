@@ -8,6 +8,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <zlib.h>
 
 namespace hypr3d::Render {
 namespace {
@@ -55,15 +56,6 @@ uint32_t crc32(const uint8_t* data, std::size_t length) {
     uint32_t c = 0xffffffffu;
     for (std::size_t i = 0; i < length; ++i) c = table[(c ^ data[i]) & 0xff] ^ (c >> 8);
     return c ^ 0xffffffffu;
-}
-
-uint32_t adler32(const uint8_t* data, std::size_t length) {
-    uint32_t a = 1, b = 0;
-    for (std::size_t i = 0; i < length; ++i) {
-        a = (a + data[i]) % 65521;
-        b = (b + a) % 65521;
-    }
-    return (b << 16) | a;
 }
 
 void appendBe32(std::vector<uint8_t>& out, uint32_t v) {
@@ -196,8 +188,11 @@ struct Pane {
 void renderView(Image& image, const Pane& pane, const ViewDef& vd,
                 const std::vector<Triangle>& triangles, const Vec3& boundsMin,
                 const Vec3& boundsMax, const Options& options, const std::string& mode) {
+    (void)boundsMin;
+    (void)boundsMax;
     int w = pane.width, h = pane.height;
     if (w <= 0 || h <= 0) return;
+    const bool studio = options.background == "studio";
     Rgb background{0.09, 0.11, 0.14};
     if (mode == "clay") background = {0.18, 0.18, 0.19};
     if (mode == "wire") background = {0.02, 0.03, 0.05};
@@ -205,10 +200,27 @@ void renderView(Image& image, const Pane& pane, const ViewDef& vd,
     if (mode == "normals") background = {0.15, 0.12, 0.20};
     if (mode == "material_id") background = {0.04, 0.04, 0.04};
     if (mode == "section") background = {0.10, 0.10, 0.12};
+    if (studio) {
+        background = {0.90, 0.92, 0.95};
+        if (mode == "clay") background = {0.93, 0.93, 0.91};
+        if (mode == "wire") background = {0.96, 0.97, 0.99};
+        if (mode == "uv") background = {0.88, 0.90, 0.96};
+        if (mode == "normals") background = {0.90, 0.88, 0.95};
+        if (mode == "material_id") background = {0.94, 0.94, 0.94};
+        if (mode == "section") background = {0.91, 0.92, 0.94};
+    }
 
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x)
-            writePixel(image, pane.x0 + x, pane.y0 + y, background, options.transparent, 0.0);
+        {
+            Rgb bg = background;
+            if (studio && (mode == "shaded" || mode == "section")) {
+                const double t = h > 1 ? static_cast<double>(y) / static_cast<double>(h - 1) : 0.0;
+                const double shade = 1.0 - 0.12 * t;
+                bg = {background.r * shade, background.g * shade, background.b * shade};
+            }
+            writePixel(image, pane.x0 + x, pane.y0 + y, bg, options.transparent, 0.0);
+        }
 
     // Bounds in view space
     double minU = std::numeric_limits<double>::infinity(), maxU = -std::numeric_limits<double>::infinity();
@@ -229,6 +241,37 @@ void renderView(Image& image, const Pane& pane, const ViewDef& vd,
     const double margin = 1.18;
     const double scale = std::min(static_cast<double>(w) / (spanU * margin), static_cast<double>(h) / (spanV * margin));
     const double centerW = (minW + maxW) * 0.5;
+
+    if (studio && !options.transparent) {
+        // Soft contact shadow anchored under the projected bounding box.
+        const double sxMin = w * 0.5 + (minU - centerU) * scale;
+        const double sxMax = w * 0.5 + (maxU - centerU) * scale;
+        const double syMin = h * 0.5 - (maxV - centerV) * scale;
+        const double syMax = h * 0.5 - (minV - centerV) * scale;
+        const double cx = (sxMin + sxMax) * 0.5;
+        const double cy = syMax - (syMax - syMin) * 0.04;
+        const double rx = std::max(4.0, (sxMax - sxMin) * 0.46);
+        const double ry = std::max(3.0, (syMax - syMin) * 0.09);
+        const int x0 = std::max(0, static_cast<int>(std::floor(cx - rx)));
+        const int x1 = std::min(w - 1, static_cast<int>(std::ceil(cx + rx)));
+        const int y0 = std::max(0, static_cast<int>(std::floor(cy - ry * 2.0)));
+        const int y1 = std::min(h - 1, static_cast<int>(std::ceil(cy + ry * 2.0)));
+        for (int yy = y0; yy <= y1; ++yy) {
+            for (int xx = x0; xx <= x1; ++xx) {
+                const double dx = (xx + 0.5 - cx) / rx;
+                const double dy = (yy + 0.5 - cy) / ry;
+                const double d = dx * dx + dy * dy;
+                if (d >= 1.0) continue;
+                const double strength = 0.26 * (1.0 - d) * (1.0 - d);
+                const std::size_t idx = (static_cast<std::size_t>(pane.y0 + yy) * image.width +
+                                         static_cast<std::size_t>(pane.x0 + xx)) * 4;
+                for (int c = 0; c < 3; ++c) {
+                    image.rgba[idx + static_cast<std::size_t>(c)] = static_cast<uint8_t>(
+                        std::clamp(image.rgba[idx + static_cast<std::size_t>(c)] * (1.0 - strength), 0.0, 255.0));
+                }
+            }
+        }
+    }
 
     auto project = [&](const Vec3& p, double& sx, double& sy, double& depth) {
         const double u = p.dot(vd.right) - centerU;
@@ -332,7 +375,9 @@ void renderView(Image& image, const Pane& pane, const ViewDef& vd,
                     if (depth <= zbuf[zi]) continue;
                     zbuf[zi] = static_cast<float>(depth);
                     covered[zi] = 1;
-                    const Vec3 n = normalizedOr(a.n * w0 + b.n * w1 + c.n * w2, vd.forward);
+                    const Vec3 n = options.smooth
+                        ? normalizedOr(a.n * w0 + b.n * w1 + c.n * w2, vd.forward)
+                        : normalizedOr((b.p - a.p).cross(c.p - a.p), vd.forward);
                     const Vec3 p = a.p * w0 + b.p * w1 + c.p * w2;
                     const Vec2 uv = a.uv * w0 + b.uv * w1 + c.uv * w2;
                     Rgb color = a.color;
@@ -410,38 +455,29 @@ std::vector<uint8_t> encodePng(const Image& image) {
     std::vector<uint8_t> raw;
     raw.reserve(static_cast<std::size_t>(image.height) * (1 + static_cast<std::size_t>(image.width) * 4));
     for (int y = 0; y < image.height; ++y) {
-        raw.push_back(0); // filter none
+        raw.push_back(1); // Sub filter compresses shaded/gradient renders well
+        uint8_t left[4] = {0, 0, 0, 0};
         const std::size_t rowStart = static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) * 4;
         for (int x = 0; x < image.width; ++x) {
             const std::size_t idx = rowStart + static_cast<std::size_t>(x) * 4;
+            uint8_t px[4];
             if (idx + 3 < image.rgba.size()) {
-                raw.insert(raw.end(), image.rgba.begin() + static_cast<std::ptrdiff_t>(idx),
-                           image.rgba.begin() + static_cast<std::ptrdiff_t>(idx + 4));
+                for (int c = 0; c < 4; ++c) px[c] = image.rgba[idx + static_cast<std::size_t>(c)];
             } else {
-                raw.insert(raw.end(), {0, 0, 0, 255});
+                px[0] = 0; px[1] = 0; px[2] = 0; px[3] = 255;
+            }
+            for (int c = 0; c < 4; ++c) {
+                raw.push_back(static_cast<uint8_t>(px[c] - left[c]));
+                left[c] = px[c];
             }
         }
     }
-    std::vector<uint8_t> zlib;
-    zlib.push_back(0x78);
-    zlib.push_back(0x01);
-    std::size_t offset = 0;
-    while (offset < raw.size() || raw.empty()) {
-        const std::size_t chunk = std::min<std::size_t>(65535, raw.size() - offset);
-        const bool final = offset + chunk >= raw.size();
-        zlib.push_back(final ? 1 : 0);
-        const uint16_t len = static_cast<uint16_t>(chunk);
-        const uint16_t nlen = static_cast<uint16_t>(~len);
-        zlib.push_back(static_cast<uint8_t>(len & 0xff));
-        zlib.push_back(static_cast<uint8_t>((len >> 8) & 0xff));
-        zlib.push_back(static_cast<uint8_t>(nlen & 0xff));
-        zlib.push_back(static_cast<uint8_t>((nlen >> 8) & 0xff));
-        zlib.insert(zlib.end(), raw.begin() + static_cast<std::ptrdiff_t>(offset),
-                    raw.begin() + static_cast<std::ptrdiff_t>(offset + chunk));
-        offset += chunk;
-        if (raw.empty()) break;
+    uLongf compressedSize = compressBound(static_cast<uLong>(raw.size()));
+    std::vector<uint8_t> zlib(compressedSize);
+    if (compress2(zlib.data(), &compressedSize, raw.data(), static_cast<uLong>(raw.size()), 6) != Z_OK) {
+        zlib = {0x78, 0x01, 0x01, 0x00, 0x00, 0xff, 0xff};
     }
-    appendBe32(zlib, adler32(raw.data(), raw.size()));
+    zlib.resize(compressedSize);
     appendChunk(out, "IDAT", zlib);
     appendChunk(out, "IEND", {});
     return out;
@@ -485,36 +521,50 @@ bool decodePng(const std::vector<uint8_t>& bytes, Image& out, std::string& error
     if (width <= 0 || height <= 0 || width > 16384 || height > 16384) { error = "invalid PNG dimensions"; return false; }
     if (bitDepth != 8 || (colorType != 2 && colorType != 6)) { error = "unsupported PNG format"; return false; }
     if (idat.size() < 6) { error = "missing IDAT"; return false; }
-    // zlib stored-block decompression only (matches our encoder and simple PNGs)
     if ((idat[0] & 0x0f) != 8) { error = "unsupported zlib compression"; return false; }
-    std::size_t z = 2;
+    const int channelsOut = colorType == 6 ? 4 : 3;
+    const std::size_t strideOut = static_cast<std::size_t>(width) * static_cast<std::size_t>(channelsOut) + 1;
+    const std::size_t expectedRaw = strideOut * static_cast<std::size_t>(height);
     std::vector<uint8_t> raw;
-    bool done = false;
-    while (!done && z + 4 <= idat.size()) {
-        const uint8_t header = idat[z++];
-        const bool final = (header & 1) != 0;
-        const uint8_t btype = (header >> 1) & 3;
-        if (btype != 0) { error = "only stored DEFLATE blocks supported"; return false; }
-        if (z + 4 > idat.size()) { error = "truncated zlib block"; return false; }
-        const uint16_t len = static_cast<uint16_t>(idat[z] | (idat[z + 1] << 8)); z += 2;
-        const uint16_t nlen = static_cast<uint16_t>(idat[z] | (idat[z + 1] << 8)); z += 2;
-        if (static_cast<uint16_t>(len ^ 0xffff) != nlen) { error = "corrupt zlib block"; return false; }
-        if (z + len > idat.size()) { error = "truncated zlib data"; return false; }
-        raw.insert(raw.end(), idat.begin() + static_cast<std::ptrdiff_t>(z),
-                   idat.begin() + static_cast<std::ptrdiff_t>(z + len));
-        z += len;
-        done = final;
+    raw.resize(expectedRaw);
+    uLongf rawSize = static_cast<uLongf>(raw.size());
+    const int zr = uncompress(raw.data(), &rawSize, idat.data(), static_cast<uLong>(idat.size()));
+    if (zr != Z_OK || rawSize != expectedRaw) {
+        error = "corrupt zlib data";
+        return false;
     }
-    if (!done) { error = "incomplete zlib stream"; return false; }
-    const int channels = colorType == 6 ? 4 : 3;
+    const int channels = channelsOut;
     const std::size_t stride = static_cast<std::size_t>(width) * channels + 1;
     if (raw.size() < stride * static_cast<std::size_t>(height)) { error = "PNG pixel data too short"; return false; }
+    std::vector<uint8_t> unfiltered(raw.size(), 0);
+    for (int y = 0; y < height; ++y) {
+        const uint8_t filter = raw[static_cast<std::size_t>(y) * stride];
+        const uint8_t* src = raw.data() + static_cast<std::size_t>(y) * stride + 1;
+        uint8_t* dst = unfiltered.data() + static_cast<std::size_t>(y) * stride + 1;
+        const uint8_t* prev = y > 0 ? unfiltered.data() + static_cast<std::size_t>(y - 1) * stride + 1 : nullptr;
+        for (std::size_t i = 0; i < static_cast<std::size_t>(width) * channels; ++i) {
+            const int a = i >= static_cast<std::size_t>(channels) ? dst[i - channels] : 0;
+            const int b = prev ? prev[i] : 0;
+            const int c = (prev && i >= static_cast<std::size_t>(channels)) ? prev[i - channels] : 0;
+            int predictor = 0;
+            if (filter == 1) predictor = a;
+            else if (filter == 2) predictor = b;
+            else if (filter == 3) predictor = (a + b) / 2;
+            else if (filter == 4) {
+                const int p = a + b - c;
+                const int pa = std::abs(p - a), pb = std::abs(p - b), pc = std::abs(p - c);
+                predictor = (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+            } else if (filter != 0) {
+                error = "unsupported PNG filter";
+                return false;
+            }
+            dst[i] = static_cast<uint8_t>((static_cast<int>(src[i]) + predictor) & 0xff);
+        }
+    }
     out.width = width; out.height = height;
     out.rgba.assign(static_cast<std::size_t>(width) * height * 4, 255);
     for (int y = 0; y < height; ++y) {
-        const uint8_t filter = raw[static_cast<std::size_t>(y) * stride];
-        if (filter != 0) { error = "unsupported PNG filter"; return false; }
-        const uint8_t* row = raw.data() + static_cast<std::size_t>(y) * stride + 1;
+        const uint8_t* row = unfiltered.data() + static_cast<std::size_t>(y) * stride + 1;
         for (int x = 0; x < width; ++x) {
             const std::size_t di = (static_cast<std::size_t>(y) * width + x) * 4;
             const uint8_t* px = row + static_cast<std::size_t>(x) * channels;
@@ -537,6 +587,10 @@ Result renderDocument(const Document& doc, const Options& options) {
     if (!validMode(options.mode)) { result.error = "unknown mode '" + options.mode + "'"; return result; }
     if (!options.target.empty() && options.objects.empty() && doc.objects.count(options.target) == 0) {
         result.error = "target object '" + options.target + "' does not exist";
+        return result;
+    }
+    if (options.background != "dark" && options.background != "studio") {
+        result.error = "unknown background '" + options.background + "'";
         return result;
     }
     for (const auto& name : options.objects) {
