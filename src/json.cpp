@@ -3,6 +3,9 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <iomanip>
+#include <limits>
+#include <sstream>
 #include <system_error>
 #include <utility>
 
@@ -336,34 +339,21 @@ void appendEscapedString(std::string& out, const std::string& value) {
 }
 
 std::string formatJsonNumber(double value) {
-    if (!std::isfinite(value)) return "null";
+    if (!std::isfinite(value)) {
+        throw std::runtime_error("cannot serialize non-finite JSON number");
+    }
     if (value == 0.0) return "0";
     char buffer[128];
-    const double absValue = std::fabs(value);
-    if (std::floor(value) == value && absValue < 1e15) {
-        auto result = std::to_chars(buffer, buffer + sizeof(buffer),
-                                    static_cast<long long>(value));
-        if (result.ec == std::errc()) {
-            return std::string(buffer, result.ptr);
-        }
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+    auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+    if (result.ec == std::errc()) {
+        return std::string(buffer, result.ptr);
     }
-    if (absValue >= 1e15 || absValue < 1e-6) {
-        auto result = std::to_chars(buffer, buffer + sizeof(buffer), value,
-                                    std::chars_format::general, 6);
-        if (result.ec == std::errc()) {
-            return std::string(buffer, result.ptr);
-        }
-    }
-    auto result = std::to_chars(buffer, buffer + sizeof(buffer), value,
-                                std::chars_format::fixed, 6);
-    if (result.ec != std::errc()) return "0";
-    std::string text(buffer, result.ptr);
-    if (text.find('.') != std::string::npos) {
-        while (!text.empty() && text.back() == '0') text.pop_back();
-        if (!text.empty() && text.back() == '.') text.pop_back();
-    }
-    if (text == "-0") return "0";
-    return text;
+#endif
+    std::ostringstream stream;
+    stream << std::setprecision(std::numeric_limits<double>::max_digits10)
+           << value;
+    return stream.str();
 }
 
 void appendIndent(std::string& out, int depth) {
@@ -519,21 +509,21 @@ Value::ObjectType& Value::asObject() {
     return std::get<ObjectType>(data_);
 }
 
-Value* Value::find(std::string_view key) noexcept {
+Value* Value::find(std::string_view key) {
     if (!isObject()) return nullptr;
     auto& object = std::get<ObjectType>(data_);
     auto it = object.find(std::string(key));
     return it == object.end() ? nullptr : &it->second;
 }
 
-const Value* Value::find(std::string_view key) const noexcept {
+const Value* Value::find(std::string_view key) const {
     if (!isObject()) return nullptr;
     const auto& object = std::get<ObjectType>(data_);
     auto it = object.find(std::string(key));
     return it == object.end() ? nullptr : &it->second;
 }
 
-bool Value::contains(std::string_view key) const noexcept {
+bool Value::contains(std::string_view key) const {
     return find(key) != nullptr;
 }
 

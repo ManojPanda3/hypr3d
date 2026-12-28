@@ -1,0 +1,167 @@
+# Hypr3D demo scene: a stylized fantasy treasure chest built for a game asset.
+# It combines primitives into one multi-material mesh (wood, iron, brass, gem),
+# then adds LODs and a box collision proxy so it is ready for engine export.
+
+# --- Materials -------------------------------------------------------------
+material("wood", color="#9a5b2e", roughness=0.72)
+material("wood_dark", color="#4a2c19", roughness=0.82)
+material("iron", color="#3b424c", metallic=0.78, roughness=0.36)
+material("brass", color="#d6a536", metallic=0.9, roughness=0.24)
+material("gem", color="#3bd9ff", roughness=0.18, emissive="#176f8a")
+
+# --- Chest body and base ---------------------------------------------------
+treasure_chest = box(2.4, 1.5, 0.9, name="treasure_chest", material="wood")
+treasure_chest | move(0, 0, 0.45)
+
+base_skirt = box(2.56, 1.66, 0.14, name="base_skirt", material="wood_dark")
+base_skirt | move(0, 0, 0.07)
+
+# --- Rounded barrel lid and iron hoops ------------------------------------
+lid = cylinder(0.72, 2.44, 24, name="lid", material="wood")
+lid | rot(y=90)
+lid | move(0, 0, 0.88)
+
+hoop_left = cylinder(0.745, 0.14, 24, name="hoop_left", material="iron")
+hoop_left | rot(y=90)
+hoop_left | move(-0.86, 0, 0.88)
+
+hoop_mid = cylinder(0.745, 0.14, 24, name="hoop_mid", material="iron")
+hoop_mid | rot(y=90)
+hoop_mid | move(0, 0, 0.88)
+
+hoop_right = cylinder(0.745, 0.14, 24, name="hoop_right", material="iron")
+hoop_right | rot(y=90)
+hoop_right | move(0.86, 0, 0.88)
+
+# --- Iron straps and corner brackets --------------------------------------
+front_strap_l = box(0.16, 0.06, 0.92, name="front_strap_l", material="iron")
+front_strap_l | move(-0.86, -0.78, 0.46)
+
+front_strap_c = box(0.16, 0.06, 0.92, name="front_strap_c", material="iron")
+front_strap_c | move(0, -0.78, 0.46)
+
+front_strap_r = box(0.16, 0.06, 0.92, name="front_strap_r", material="iron")
+front_strap_r | move(0.86, -0.78, 0.46)
+
+back_strap_l = box(0.16, 0.06, 0.92, name="back_strap_l", material="iron")
+back_strap_l | move(-0.86, 0.78, 0.46)
+
+back_strap_c = box(0.16, 0.06, 0.92, name="back_strap_c", material="iron")
+back_strap_c | move(0, 0.78, 0.46)
+
+back_strap_r = box(0.16, 0.06, 0.92, name="back_strap_r", material="iron")
+back_strap_r | move(0.86, 0.78, 0.46)
+
+corner_fl = box(0.2, 0.2, 0.26, name="corner_fl", material="iron")
+corner_fl | move(-1.19, -0.74, 0.13)
+
+corner_fr = box(0.2, 0.2, 0.26, name="corner_fr", material="iron")
+corner_fr | move(1.19, -0.74, 0.13)
+
+corner_bl = box(0.2, 0.2, 0.26, name="corner_bl", material="iron")
+corner_bl | move(-1.19, 0.74, 0.13)
+
+corner_br = box(0.2, 0.2, 0.26, name="corner_br", material="iron")
+corner_br | move(1.19, 0.74, 0.13)
+
+# --- Front lock plate, brass lock and glowing gem -------------------------
+lock_plate = box(0.5, 0.1, 0.34, name="lock_plate", material="iron")
+lock_plate | move(0, -0.83, 0.72)
+
+lock_core = cylinder(0.1, 0.07, 16, name="lock_core", material="brass")
+lock_core | rot(x=90)
+lock_core | move(0, -0.89, 0.74)
+
+lock_gem = icosphere(0.05, 1, name="lock_gem", material="gem")
+lock_gem | move(0, -0.93, 0.74)
+
+# --- Hinges on the back and ring handles on the sides ---------------------
+hinge_l = cylinder(0.07, 0.42, 12, name="hinge_l", material="iron")
+hinge_l | rot(y=90)
+hinge_l | move(-0.56, 0.77, 0.93)
+
+hinge_r = cylinder(0.07, 0.42, 12, name="hinge_r", material="iron")
+hinge_r | rot(y=90)
+hinge_r | move(0.56, 0.77, 0.93)
+
+handle_l = torus(0.22, 0.045, 16, 8, name="handle_l", material="iron")
+handle_l | rot(y=90)
+handle_l | move(-1.245, 0, 0.52)
+
+handle_r = torus(0.22, 0.045, 16, 8, name="handle_r", material="iron")
+handle_r | rot(y=90)
+handle_r | move(1.245, 0, 0.52)
+
+# --- Brass rivets: front/back straps and lock plate -----------------------
+rivet_f1 = icosphere(0.04, 1, name="rivet_f1", material="brass")
+rivet_f1 | move(-0.86, -0.815, 0.22)
+rivet_f2 = icosphere(0.04, 1, name="rivet_f2", material="brass")
+rivet_f2 | move(-0.86, -0.815, 0.78)
+rivet_f3 = icosphere(0.04, 1, name="rivet_f3", material="brass")
+rivet_f3 | move(0.86, -0.815, 0.22)
+rivet_f4 = icosphere(0.04, 1, name="rivet_f4", material="brass")
+rivet_f4 | move(0.86, -0.815, 0.78)
+
+rivet_b1 = icosphere(0.04, 1, name="rivet_b1", material="brass")
+rivet_b1 | move(-0.86, 0.815, 0.22)
+rivet_b2 = icosphere(0.04, 1, name="rivet_b2", material="brass")
+rivet_b2 | move(-0.86, 0.815, 0.78)
+rivet_b3 = icosphere(0.04, 1, name="rivet_b3", material="brass")
+rivet_b3 | move(0.86, 0.815, 0.22)
+rivet_b4 = icosphere(0.04, 1, name="rivet_b4", material="brass")
+rivet_b4 | move(0.86, 0.815, 0.78)
+
+rivet_l1 = icosphere(0.035, 1, name="rivet_l1", material="brass")
+rivet_l1 | move(-0.2, -0.885, 0.58)
+rivet_l2 = icosphere(0.035, 1, name="rivet_l2", material="brass")
+rivet_l2 | move(0.2, -0.885, 0.58)
+rivet_l3 = icosphere(0.035, 1, name="rivet_l3", material="brass")
+rivet_l3 | move(-0.2, -0.885, 0.86)
+rivet_l4 = icosphere(0.035, 1, name="rivet_l4", material="brass")
+rivet_l4 | move(0.2, -0.885, 0.86)
+
+# --- Join everything into one game-ready multi-material mesh --------------
+join("treasure_chest", "base_skirt")
+join("treasure_chest", "lid")
+join("treasure_chest", "hoop_left")
+join("treasure_chest", "hoop_mid")
+join("treasure_chest", "hoop_right")
+join("treasure_chest", "front_strap_l")
+join("treasure_chest", "front_strap_c")
+join("treasure_chest", "front_strap_r")
+join("treasure_chest", "back_strap_l")
+join("treasure_chest", "back_strap_c")
+join("treasure_chest", "back_strap_r")
+join("treasure_chest", "corner_fl")
+join("treasure_chest", "corner_fr")
+join("treasure_chest", "corner_bl")
+join("treasure_chest", "corner_br")
+join("treasure_chest", "lock_plate")
+join("treasure_chest", "lock_core")
+join("treasure_chest", "lock_gem")
+join("treasure_chest", "hinge_l")
+join("treasure_chest", "hinge_r")
+join("treasure_chest", "handle_l")
+join("treasure_chest", "handle_r")
+join("treasure_chest", "rivet_f1")
+join("treasure_chest", "rivet_f2")
+join("treasure_chest", "rivet_f3")
+join("treasure_chest", "rivet_f4")
+join("treasure_chest", "rivet_b1")
+join("treasure_chest", "rivet_b2")
+join("treasure_chest", "rivet_b3")
+join("treasure_chest", "rivet_b4")
+join("treasure_chest", "rivet_l1")
+join("treasure_chest", "rivet_l2")
+join("treasure_chest", "rivet_l3")
+join("treasure_chest", "rivet_l4")
+
+# --- Game metadata, collision and LOD chain --------------------------------
+tag("treasure_chest", "prop")
+tag("treasure_chest", "treasure")
+collection("treasure_chest", name="Props")
+collision("treasure_chest", type="box")
+lod("treasure_chest", ratios=[0.8, 0.65])
+# Decimation can pull a boundary vertex above the floor; snap LODs back to z=0.
+on("treasure_chest_lod_1")
+on("treasure_chest_lod_2")

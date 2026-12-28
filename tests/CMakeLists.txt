@@ -1,7 +1,15 @@
-add_executable(test_hypr3d
-    test_hypr3d.cpp
-)
+function(hypr3d_add_test target source)
+    add_executable(${target} ${source})
+    target_link_libraries(${target} PRIVATE hypr3d_lib)
+    add_test(NAME ${target} COMMAND ${target})
+endfunction()
 
-target_link_libraries(test_hypr3d PRIVATE hypr3d_lib)
+hypr3d_add_test(test_hypr3d test_hypr3d.cpp)
+hypr3d_add_test(test_foundation test_foundation.cpp)
+hypr3d_add_test(test_mesh test_mesh.cpp)
+hypr3d_add_test(test_lang test_lang.cpp)
+hypr3d_add_test(test_agent test_agent.cpp)
 
-add_test(NAME hypr3d_tests COMMAND test_hypr3d)
+add_executable(test_cli test_cli.cpp)
+target_link_libraries(test_cli PRIVATE hypr3d_lib)
+add_test(NAME test_cli COMMAND test_cli $<TARGET_FILE:hypr3d>)

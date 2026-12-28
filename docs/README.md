@@ -1,6 +1,6 @@
 # hypr3d Documentation
 
-Status: **baseline v0.1 draft** · 2026-12-27
+Status: **v0.1 implementation** · 2026-12-28
 
 hypr3d is a headless, CPU-first C++ game-asset modeling engine for AI agents — an all-round alternative to Sculta focused on **mid-size game assets** (vehicles, buildings, kit modules, props) with **at most 8 agent tools** and the **Hypr-Pipe** language.
 
@@ -23,23 +23,27 @@ A copy of the deck also exists at [software specification deocument.html](softwa
 
 | Area | State |
 |---|---|
-| Repository scaffold | C++17 CMake project with static lib `hypr3d_lib`, executable `hypr3d`, CTest smoke test |
-| Documentation | This baseline, requirements, viability analysis, specification deck |
-| Language (`Hypr-Pipe`) | Designed on paper; not implemented |
-| Mesh kernel / scene document | Designed on paper; not implemented |
-| Renderer | Dual-backend design (Vulkan offscreen via VROOOM / fallback rasterizer); not implemented |
-| Agent tools (8) | Contract defined; not implemented |
+| Build and tests | C++20 CMake project with static lib `hypr3d_lib`, CLI executable `hypr3d`, and CTest unit + black-box integration tests |
+| Documentation | Baseline, requirements, viability analysis, specification deck, agent skill guide |
+| Language (`Hypr-Pipe`) | Implemented parser, evaluator, scripts, transforms, selections, UV/game helpers, and transactional history |
+| Mesh kernel / scene document | Implemented primitives, editing, modifiers, booleans, validation, and session documents |
+| Renderer | CPU rasterizer implemented (PNG output for object/material/uv/normal/ao/final/section views); optional Vulkan backend flag remains off by default |
+| Agent tools (8) | Implemented over CLI and MCP: `create`, `read`, `update`, `delete`, `run`, `render`, `export`, `spec` |
 
 ## Source layout (current)
 
 ```
 .
 ├── CMakeLists.txt
-├── include/hypr3d/hypr3d.hpp
-├── src/hypr3d.cpp
-├── src/main.cpp
+├── NOTICE
+├── README.md
+├── include/hypr3d/
+├── src/
 ├── tests/
+├── skills/hypr3d/SKILL.md
 └── docs/
 ```
+
+See the root [NOTICE](../NOTICE) for the clean-room and dependency/licence stance. The v0.1 implementation uses only the C++ standard library and CMake; optional Vulkan support is disabled by default.
 
 The target module layout for implementation is described in [baseline/architecture-overview.md](baseline/architecture-overview.md#target-source-layout).

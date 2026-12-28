@@ -15,3 +15,14 @@ compile_commands.json
 *.so
 *.dylib
 *.exe
+.cache/
+.codegraph/
+
+# Generated example outputs
+examples/*.hypr3d
+examples/*.html
+examples/*.png
+examples/*.glb
+examples/*.gltf
+examples/*.obj
+examples/*.stl

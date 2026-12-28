@@ -1,0 +1,7 @@
+# hypr3d NOTICE
+
+hypr3d is an original, clean-room C++20 implementation built from the repository's baseline design and requirements documents. Its runtime and build use only the C++ standard library and CMake; no third-party source code is bundled or required.
+
+The optional Vulkan backend is disabled by default (`HYPR3D_ENABLE_VULKAN=OFF`). The default CPU rasterizer, mesh kernel, language, JSON, PNG writer, and import/export code are self-contained and do not depend on external libraries.
+
+The documentation in `docs/` is provided as project design material. See `docs/README.md` for the documentation map and current implementation status.

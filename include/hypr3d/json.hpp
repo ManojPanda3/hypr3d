@@ -60,9 +60,9 @@ public:
     const ObjectType& asObject() const;
     ObjectType& asObject();
 
-    Value* find(std::string_view key) noexcept;
-    const Value* find(std::string_view key) const noexcept;
-    bool contains(std::string_view key) const noexcept;
+    Value* find(std::string_view key);
+    const Value* find(std::string_view key) const;
+    bool contains(std::string_view key) const;
     Value& operator[](std::string_view key);
     const Value& operator[](std::string_view key) const;
     const Value& at(std::string_view key) const;

@@ -33,8 +33,18 @@ add_compile_options(
 # --- Library -----------------------------------------------------------------
 add_library(hypr3d_lib STATIC
     src/hypr3d.cpp
+    src/math.cpp
+    src/mesh.cpp
     src/json.cpp
     src/util.cpp
+    src/modifiers.cpp
+    src/document.cpp
+    src/validate.cpp
+    src/lang.cpp
+    src/render.cpp
+    src/io.cpp
+    src/agent.cpp
+    src/viewer.cpp
 )
 
 set_target_properties(hypr3d_lib PROPERTIES OUTPUT_NAME hypr3d)

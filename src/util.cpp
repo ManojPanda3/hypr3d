@@ -65,17 +65,29 @@ bool resolveConfinedPath(const std::string& root,
         return false;
     }
     rootPath = normalizeLexical(rootPath);
+    rootPath = std::filesystem::weakly_canonical(rootPath, ec);
+    if (ec) {
+        error = "cannot resolve root path: " + ec.message();
+        return false;
+    }
+    rootPath = normalizeLexical(rootPath);
 
     const std::filesystem::path inputPath(input);
     std::filesystem::path candidate =
         inputPath.is_absolute() ? inputPath : (rootPath / inputPath);
-    candidate = normalizeLexical(candidate);
+    std::filesystem::path resolved =
+        std::filesystem::weakly_canonical(candidate, ec);
+    if (ec) {
+        error = "cannot resolve path: " + ec.message();
+        return false;
+    }
+    resolved = normalizeLexical(resolved);
 
-    if (!isWithinRoot(rootPath, candidate)) {
+    if (!isWithinRoot(rootPath, resolved)) {
         error = "path escapes session root: " + input;
         return false;
     }
-    outPath = candidate.string();
+    outPath = resolved.string();
     return true;
 }
 
@@ -93,20 +105,55 @@ bool atomicWriteFile(const std::string& path,
     }
     const std::filesystem::path target(path);
     const std::filesystem::path parent = target.parent_path();
-    if (!parent.empty()) {
-        std::error_code ec;
-        std::filesystem::create_directories(parent, ec);
+    std::error_code ec;
+    std::filesystem::path parentDir;
+    if (parent.empty()) {
+        parentDir = std::filesystem::current_path(ec);
         if (ec) {
-            error = "failed to create directory '" + parent.string() +
+            error = "cannot resolve current directory: " + ec.message();
+            return false;
+        }
+    } else {
+        std::filesystem::path parentAbs = std::filesystem::absolute(parent, ec);
+        if (ec) {
+            error = "cannot resolve output directory: " + ec.message();
+            return false;
+        }
+        const std::filesystem::path parentLexical =
+            normalizeLexical(parentAbs);
+        std::filesystem::path canonicalParent =
+            std::filesystem::weakly_canonical(parentAbs, ec);
+        if (ec) {
+            error = "cannot resolve output directory: " + ec.message();
+            return false;
+        }
+        canonicalParent = normalizeLexical(canonicalParent);
+        if (canonicalParent != parentLexical) {
+            error = "output parent path traverses a symbolic link: " +
+                    parent.string();
+            return false;
+        }
+        std::filesystem::create_directories(canonicalParent, ec);
+        if (ec) {
+            error = "failed to create directory '" + canonicalParent.string() +
                     "': " + ec.message();
             return false;
         }
+        std::filesystem::path verified =
+            std::filesystem::weakly_canonical(canonicalParent, ec);
+        if (ec || normalizeLexical(verified) != canonicalParent) {
+            error = "output parent path changed while creating directory: " +
+                    parent.string();
+            return false;
+        }
+        parentDir = std::move(canonicalParent);
     }
     const std::string filename = target.filename().string();
     if (filename.empty()) {
         error = "output path has no filename: " + path;
         return false;
     }
+    const std::filesystem::path targetPath = parentDir / filename;
 
     static std::atomic<unsigned long long> sequence{0};
     const auto stamp = static_cast<unsigned long long>(
@@ -115,8 +162,8 @@ bool atomicWriteFile(const std::string& path,
     for (int attempt = 0; attempt < 100; ++attempt) {
         const auto ticket = sequence.fetch_add(1);
         std::filesystem::path candidate =
-            parent / (filename + ".tmp." + std::to_string(stamp) + "." +
-                      std::to_string(ticket));
+            parentDir / (filename + ".tmp." + std::to_string(stamp) + "." +
+                         std::to_string(ticket));
         std::error_code existsEc;
         if (!std::filesystem::exists(candidate, existsEc)) {
             tempPath = std::move(candidate);
@@ -145,11 +192,11 @@ bool atomicWriteFile(const std::string& path,
     }
 
     std::error_code renameEc;
-    std::filesystem::rename(tempPath, target, renameEc);
+    std::filesystem::rename(tempPath, targetPath, renameEc);
     if (renameEc) {
         std::error_code removeEc;
         std::filesystem::remove(tempPath, removeEc);
-        error = "failed to rename temporary file to '" + target.string() +
+        error = "failed to rename temporary file to '" + targetPath.string() +
                 "': " + renameEc.message();
         return false;
     }
