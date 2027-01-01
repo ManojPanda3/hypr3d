@@ -1,0 +1,246 @@
+name: CI and Release
+
+on:
+  push:
+    branches:
+      - main
+      - "fix/**"
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-native:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then version="0.1.0-dev"; fi
+          target="linux-${ARCH}"
+          name="hypr3d-${version}-${target}"
+          mkdir -p "dist/${name}"
+          cp build/bin/hypr3d README.md NOTICE "dist/${name}/"
+          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hypr3d-linux-${{ matrix.arch }}
+          path: dist/hypr3d-*.tar.gz
+          if-no-files-found: error
+
+  linux-x86:
+    name: Linux x86 (32-bit)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install 32-bit toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-multilib g++-multilib
+      - name: Configure
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DHYPR3D_USE_SYSTEM_ZLIB=OFF \
+            -DCMAKE_C_FLAGS="-m32 -msse2 -mfpmath=sse" \
+            -DCMAKE_CXX_FLAGS="-m32 -msse2 -mfpmath=sse" \
+            -DCMAKE_EXE_LINKER_FLAGS="-m32"
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then version="0.1.0-dev"; fi
+          name="hypr3d-${version}-linux-x86"
+          mkdir -p "dist/${name}"
+          cp build/bin/hypr3d README.md NOTICE "dist/${name}/"
+          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hypr3d-linux-x86
+          path: dist/hypr3d-*.tar.gz
+          if-no-files-found: error
+
+  linux-armv7:
+    name: Linux armv7 (32-bit ARM)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf
+      - name: Configure
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=Linux \
+            -DCMAKE_SYSTEM_PROCESSOR=armv7l \
+            -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc \
+            -DCMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++ \
+            -DHYPR3D_USE_SYSTEM_ZLIB=OFF \
+            -DBUILD_TESTING=OFF
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+      - name: Package
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then version="0.1.0-dev"; fi
+          name="hypr3d-${version}-linux-armv7"
+          mkdir -p "dist/${name}"
+          cp build/bin/hypr3d README.md NOTICE "dist/${name}/"
+          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hypr3d-linux-armv7
+          path: dist/hypr3d-*.tar.gz
+          if-no-files-found: error
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build -j"$(sysctl -n hw.ncpu)"
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then version="0.1.0-dev"; fi
+          target="macos-${ARCH}"
+          name="hypr3d-${version}-${target}"
+          mkdir -p "dist/${name}"
+          cp build/bin/hypr3d README.md NOTICE "dist/${name}/"
+          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hypr3d-macos-${{ matrix.arch }}
+          path: dist/hypr3d-*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Windows ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-2022
+            generator: Visual Studio 17 2022
+            platform: x64
+          - arch: x86
+            runner: windows-2022
+            generator: Visual Studio 17 2022
+            platform: Win32
+          - arch: arm64
+            runner: windows-11-arm
+            generator: Visual Studio 18 2026
+            platform: ARM64
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake -S . -B build `
+            -G "${{ matrix.generator }}" `
+            -A ${{ matrix.platform }} `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DHYPR3D_USE_SYSTEM_ZLIB=OFF
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        shell: pwsh
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.1.0-dev' }
+          $name = "hypr3d-$version-windows-$env:ARCH"
+          $stage = "dist/$name"
+          $exe = Get-ChildItem -Path build -Recurse -Filter hypr3d.exe | Select-Object -First 1
+          if (-not $exe) { throw "hypr3d.exe not found" }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item $exe.FullName "$stage/hypr3d.exe"
+          Copy-Item README.md, NOTICE $stage
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/$name.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hypr3d-windows-${{ matrix.arch }}
+          path: dist/hypr3d-*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish early unstable release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - linux-native
+      - linux-x86
+      - linux-armv7
+      - macos
+      - windows
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: hypr3d-*
+          merge-multiple: true
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          ls -lh
+      - name: Create prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "hypr3d ${GITHUB_REF_NAME} (early unstable)" \
+            --notes "First early unstable pre-release of hypr3d. Prebuilt CLI binaries for Linux (x86_64, x86 32-bit, arm64, armv7 32-bit), macOS (x86_64, arm64), and Windows (x86_64, x86 32-bit, arm64). These builds are experimental: behavior and formats may change, and bugs are expected. See SHA256SUMS for integrity checks and README.md inside each archive for usage." \
+            --prerelease

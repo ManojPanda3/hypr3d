@@ -347,6 +347,12 @@ int main(int argc, char** argv) {
             CHECK(sig == std::string("\x89PNG\r\n\x1a\n", 8));
         }
 
+        ProcResult defaultRender = run(exe, {"--root", humanRoot, "render", "out/scene.hypr3d",
+                                              "-o", "out/default.png", "--view", "iso"});
+        CHECK(defaultRender.code == 0);
+        CHECK(defaultRender.out.find("Rendered out/default.png") != std::string::npos);
+        CHECK(defaultRender.out.find("256x256") != std::string::npos);
+
         ProcResult view = run(exe, {"--root", humanRoot, "view", "out/scene.hypr3d",
                                     "-o", "out/scene.html", "--title", "Demo crate"});
         CHECK(view.code == 0);

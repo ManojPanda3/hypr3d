@@ -42,7 +42,7 @@ matching triangle count, and falls back to a static render when WebGL is unavail
 | Command | What it does |
 |---|---|
 | `run <script.hypr\|-> [-o scene.hypr3d]` | Run a Hypr-Pipe script (use `-` for stdin) and save the scene. |
-| `render <input> [-o out.png]` | Render a zlib-compressed RGBA PNG. Options: `--size N`, `--view iso\|front\|back\|left\|right\|top\|bottom\|quad`, `--mode shaded\|clay\|wire\|uv\|normals\|material_id\|section`, `--bg dark\|studio` (studio uses bright neutral lighting with a soft ground contact shadow), `--no-smooth` (flat normal shading), `--target NAME`, `--perspective`, `--transparent`, `--section-axis x\|y\|z`, `--section-pos N`. |
+| `render <input> [-o out.png]` | Render a zlib-compressed RGBA PNG. Options: `--size N` (default 256), `--view iso\|front\|back\|left\|right\|top\|bottom\|quad`, `--mode shaded\|clay\|wire\|uv\|normals\|material_id\|section`, `--bg dark\|studio` (studio uses bright neutral lighting with a soft ground contact shadow), `--no-smooth` (flat normal shading), `--target NAME`, `--perspective`, `--transparent`, `--section-axis x\|y\|z`, `--section-pos N`. |
 | `view <input> [-o out.html]` | Write a self-contained interactive WebGL HTML viewer (`--title`, `--size`) with orbit, pan, zoom, reset, and auto-rotate controls. |
 | `export <input> <out>` | Export glb, gltf, obj, stl, stl_ascii, or native. Options: `--format`, `--target`, `--units`, `--triangulate`, `--z-up` (keep Z-up in glTF/GLB; default converts to Y-up), `--no-instance` (do not share identical meshes in glTF/GLB). glTF/GLB automatically share one mesh for identical translated copies; native export preserves per-face smoothing. |
 | `inspect <input> [--json]` | Print unit, stats, materials, objects, and validation findings. |

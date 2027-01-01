@@ -9,8 +9,8 @@
 namespace hypr3d::Render {
 
 struct Options {
-    int width = 512;
-    int height = 512;
+    int width = 256;
+    int height = 256;
     std::string view = "iso";      // front back left right top bottom iso quad
     std::string mode = "shaded";   // shaded clay wire uv normals material_id section
     std::string background = "dark"; // dark|studio
