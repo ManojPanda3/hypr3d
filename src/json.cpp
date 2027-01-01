@@ -1,7 +1,9 @@
 #include "hypr3d/json.hpp"
 
+#include <cerrno>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <iomanip>
 #include <limits>
@@ -286,10 +288,20 @@ private:
         const char* begin = text_.data() + start;
         const char* end = text_.data() + pos_;
         double value = 0.0;
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L && !defined(__APPLE__)
         auto result = std::from_chars(begin, end, value);
         if (result.ec != std::errc() || result.ptr != end) {
             fail("invalid or out-of-range number");
         }
+#else
+        std::string token(begin, end);
+        char* parseEnd = nullptr;
+        errno = 0;
+        value = std::strtod(token.c_str(), &parseEnd);
+        if (errno == ERANGE || parseEnd != token.c_str() + token.size()) {
+            fail("invalid or out-of-range number");
+        }
+#endif
         if (!std::isfinite(value)) fail("number is not finite");
         return Value(value);
     }
