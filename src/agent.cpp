@@ -267,7 +267,7 @@ const std::map<std::string, std::string>& specTexts() {
         {"limits",
          "Limits per call: at most 10,000 statements, 500,000 faces per object, 10,000 list items, macro recursion depth 32, 10 second evaluation budget and a best-effort 512 MB allocation budget. Violations return LIMIT_EXCEEDED cleanly."},
         {"stdlib",
-         "Primitives: box, plane, circle/polygon, cylinder, cone (optional top_radius for frustums), loft, revolve, sweep, sphere, icosphere, torus. Math: sin, cos, tan, atan2, sqrt, pow, abs, min, max, lerp, pi; str/format and list indexing. Directives: profile(\"vehicle\"|\"prop\"|\"building\"|\"kit\") and intent(\"seated\"). Transforms: move/translate, rot/rotate, scale, mirror, align, on, snap, align_z0. Edits: extrude, inset, bevel, subdivide, triangulate, join, separate, flip, recalc_normals. Material/UV/selection/modifier/game operations are documented in their topics."},
+         "Primitives: box, plane, circle/polygon, cylinder, cone (optional top_radius for frustums), loft, revolve, sweep, sphere, icosphere, torus. Math: sin, cos, tan, atan2, sqrt, pow, abs, min, max, lerp, pi; str/format and list indexing. Directives: profile(\"vehicle\"|\"prop\"|\"building\"|\"kit\"|\"cad\"), cad(watertight=true, strict=true) for closed-solid CAD checks (open/non-manifold edges become errors, UV/material/grounding requirements are relaxed, export is blocked on errors), and intent(\"seated\"). Transforms: move/translate, rot/rotate, scale, mirror, align, on, snap, align_z0. Edits: extrude, inset, bevel, subdivide, triangulate, join, separate, flip, recalc_normals. Material/UV/selection/modifier/game operations are documented in their topics."},
         {"grammar",
          "v0.1 explanatory note: Hypr-Pipe accepts statements of assignments, single-expression def macros and indented multi-line def/for/if blocks, expressions, function calls with positional/keyword arguments, lists, indexing and comprehensions, if/else conditionals, binary arithmetic/comparison/logical operators (including %), selection operators | & -, and pipe chains expr | call(...). A formal GBNF grammar is deferred beyond v0.1."},
         {"skill",
@@ -281,7 +281,7 @@ const std::map<std::string, std::string>& specTexts() {
 Json::Value toolDefinitions() {
     const std::vector<std::string> views = {"quad", "front", "back", "left", "right", "top", "bottom", "iso"};
     const std::vector<std::string> modes = {"shaded", "clay", "wire", "uv", "normals", "material_id", "section"};
-    const std::vector<std::string> profiles = {"prop", "vehicle", "building", "kit"};
+    const std::vector<std::string> profiles = {"prop", "vehicle", "building", "kit", "cad"};
     const std::vector<std::string> formats = {"glb", "gltf", "obj", "stl", "stl_ascii", "native"};
     const std::vector<std::string> units = {"mm", "cm", "m", "in", "ft"};
 
@@ -773,7 +773,8 @@ Json::Value Session::read(const Json::Value& args) {
     std::string profile = doc_.profile;
     if (const Json::Value* p = args.find("profile"); p && p->isString()) {
         profile = p->asString();
-        if (profile != "prop" && profile != "vehicle" && profile != "building" && profile != "kit") {
+        if (profile != "prop" && profile != "vehicle" && profile != "building" &&
+            profile != "kit" && profile != "cad") {
             return fail("INVALID_REQUEST", "unknown profile '" + profile + "'");
         }
     } else if (p) {
@@ -1226,7 +1227,8 @@ Json::Value Session::update(const Json::Value& args) {
             for (const auto& [key, value] : props->asObject()) {
                 if (key == "profile") {
                     if (!value.isString() || (value.asString() != "prop" && value.asString() != "vehicle" &&
-                                              value.asString() != "building" && value.asString() != "kit")) {
+                                              value.asString() != "building" && value.asString() != "kit" &&
+                                              value.asString() != "cad")) {
                         return fail("INVALID_REQUEST", "invalid profile");
                     }
                     next.profile = value.asString();
@@ -1604,6 +1606,23 @@ Json::Value Session::exportFile(const Json::Value& args) {
     if (const Json::Value* v = args.find("instance"); v) {
         if (!v->isBool()) return fail("INVALID_REQUEST", "'instance' must be a boolean");
         opts.instance = v->asBool();
+    }
+    if (doc_.profile == "cad") {
+        const auto findings = validateDocument(doc_, doc_.profile, doc_.overrides);
+        int errorCount = 0;
+        std::string first;
+        for (const Finding& finding : findings) {
+            if (finding.severity != Severity::Error) continue;
+            if (errorCount == 0) {
+                first = finding.entity + " (" + finding.rule + ")";
+            }
+            ++errorCount;
+        }
+        if (errorCount > 0) {
+            return fail("VALIDATION_FAILED",
+                        "CAD mode blocks export: " + std::to_string(errorCount) +
+                            " error(s), first: " + first);
+        }
     }
     std::string resolvedPath;
     std::string ioError;

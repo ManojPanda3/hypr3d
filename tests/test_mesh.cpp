@@ -256,6 +256,48 @@ void testClosedManifoldBevelAndBooleans() {
     assert(chainedStats.non_manifold_edges == 0);
 }
 
+void testLoftBooleanRegressions() {
+    // Regression: cutting a lofted hull with cylinders used to explode the
+    // triangle count (~24k tris from ~600) and leave degenerate faces.
+    std::string error;
+    const std::vector<std::vector<Vec3>> rings = {
+        {{-0.9, -2.2, 0.2}, {0.9, -2.2, 0.2}, {0.9, -2.2, 0.6}, {-0.9, -2.2, 0.6}},
+        {{-1.0, -1.1, 0.15}, {1.0, -1.1, 0.15}, {1.0, -1.1, 0.85}, {-1.0, -1.1, 0.85}},
+        {{-1.0, 0.0, 0.12}, {1.0, 0.0, 0.12}, {1.0, 0.0, 0.8}, {-1.0, 0.0, 0.8}},
+        {{-0.95, 1.1, 0.14}, {0.95, 1.1, 0.14}, {0.95, 1.1, 0.85}, {-0.95, 1.1, 0.85}},
+        {{-0.85, 2.2, 0.25}, {0.85, 2.2, 0.25}, {0.85, 2.2, 0.7}, {-0.85, 2.2, 0.7}},
+    };
+    Mesh hull = makeLoft(rings, true);
+    const MeshStats hullStats = computeStats(hull);
+    assert(hullStats.closed);
+    assert(hullStats.faces < 200);
+
+    Mesh frontCut;
+    rotateMesh(frontCut = makeCylinder(0.4, 2.0, 24), {0, 90, 0});
+    moveMesh(frontCut, {-0.9, -1.1, 0.45});
+    Mesh once = booleanMesh(hull, frontCut, "cut", &error);
+    assert(error.empty());
+    const MeshStats onceStats = computeStats(once);
+    assert(onceStats.closed);
+    assert(onceStats.boundary_edges == 0);
+    assert(onceStats.non_manifold_edges == 0);
+    assert(onceStats.triangles < 1500);
+
+    Mesh rearCut = makeCylinder(0.4, 2.0, 24);
+    rotateMesh(rearCut, {0, 90, 0});
+    moveMesh(rearCut, {0.9, 0.6, 0.45});
+    Mesh twice = booleanMesh(once, rearCut, "cut", &error);
+    assert(error.empty());
+    const MeshStats twiceStats = computeStats(twice);
+    assert(twiceStats.closed);
+    assert(twiceStats.boundary_edges == 0);
+    assert(twiceStats.non_manifold_edges == 0);
+    assert(twiceStats.triangles < 2000);
+    for (std::size_t fi = 0; fi < twice.faces.size(); ++fi) {
+        assert(faceArea(twice, static_cast<int>(fi)) > 1e-10);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -264,6 +306,7 @@ int main() {
     testEdits();
     testNormals();
     testClosedManifoldBevelAndBooleans();
+    testLoftBooleanRegressions();
     std::cout << "Mesh tests passed.\n";
     return 0;
 }

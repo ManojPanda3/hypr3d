@@ -656,10 +656,13 @@ struct Parser {
                 break;
             }
             if (at(TokKind::End)) break;
-            statements.push_back(parseStatement());
+            Stmt stmt = parseStatement();
+            const bool block = stmt.kind == Stmt::Kind::For ||
+                               (stmt.kind == Stmt::Kind::Def && !stmt.body.empty());
+            statements.push_back(std::move(stmt));
             if (at(TokKind::Newline)) {
                 while (at(TokKind::Newline)) advance();
-            } else if (!at(TokKind::Dedent) && !at(TokKind::End)) {
+            } else if (!at(TokKind::Dedent) && !at(TokKind::End) && !block) {
                 parseFail("expected newline or dedent after statement", "newline",
                           cur().text);
             }
@@ -2117,13 +2120,47 @@ static bool tryCore(const std::string& name, CallArgs& args, EvalContext& ctx,
         rejectUnknownKw(args, name, {"profile", "name"});
         std::string value = stringArg(args, 0, "profile", "", false);
         if (value.empty()) value = stringArg(args, 0, "name", "", false);
-        const std::vector<std::string> profiles = {"prop", "vehicle", "building", "kit"};
+        const std::vector<std::string> profiles = {"prop", "vehicle", "building", "kit",
+                                                    "cad"};
         if (std::find(profiles.begin(), profiles.end(), value) == profiles.end()) {
             raise("ARGUMENT_ERROR", "unknown profile '" + value + "'", args.line,
-                  args.column, "prop|vehicle|building|kit", value);
+                  args.column, "prop|vehicle|building|kit|cad", value);
         }
         ctx.doc.profile = value;
         out = Value(value);
+        return true;
+    }
+    if (name == "cad") {
+        rejectUnknownKw(args, name, {"on", "enabled", "watertight", "strict"});
+        if (args.pos.size() > 1) {
+            raise("ARGUMENT_ERROR", "cad expects at most one positional boolean",
+                  args.line, args.column, "bool", std::to_string(args.pos.size()));
+        }
+        bool on = true;
+        if (!args.pos.empty()) {
+            if (!args.pos[0].isBool()) {
+                raise("ARGUMENT_ERROR", "cad 'on' must be a bool, got " +
+                                            args.pos[0].typeName(),
+                      args.line, args.column, "bool", args.pos[0].typeName());
+            }
+            on = args.pos[0].asBool();
+        }
+        boolAlias(args, {"on", "enabled"}, on);
+        bool watertight = true;
+        bool strict = true;
+        boolAlias(args, {"watertight"}, watertight);
+        boolAlias(args, {"strict"}, strict);
+        if (!on) {
+            if (ctx.doc.profile == "cad") ctx.doc.profile = "prop";
+            ctx.doc.overrides.erase("watertight");
+            ctx.doc.overrides.erase("strict");
+            out = Value(false);
+            return true;
+        }
+        ctx.doc.profile = "cad";
+        ctx.doc.overrides.set("watertight", Json::Value::boolean(watertight));
+        ctx.doc.overrides.set("strict", Json::Value::boolean(strict));
+        out = Value(true);
         return true;
     }
     if (name == "intent") {
@@ -4583,7 +4620,8 @@ static const std::vector<std::string>& allBuiltinNames() {
         "ceil",         "round",        "lerp",        "pi",
         "radians",      "degrees",      "sign",
         "units",        "save",         "recall",      "get_selection",
-        "profile",      "intent",       "smooth",      "flat",
+        "profile",      "cad",          "intent",      "smooth",
+        "flat",
         "shade_smooth", "shade_flat",   "auto_smooth",
     };
     return names;

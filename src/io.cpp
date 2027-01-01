@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <unordered_map>
 
 #include "hypr3d/util.hpp"
 
@@ -233,7 +234,10 @@ struct GltfBuilder {
         bufferViews.push(bv);
         Json::Value acc = Json::Value::object();
         acc.set("bufferView", Json::Value::number(static_cast<double>(bufferViews.size() - 1)));
-        acc.set("componentType", Json::Value::number(componentType == "FLOAT" ? 5126 : 5125));
+        uint32_t glComponent = 5126;
+        if (componentType == "UNSIGNED_SHORT") glComponent = 5123;
+        else if (componentType == "UNSIGNED_INT") glComponent = 5125;
+        acc.set("componentType", Json::Value::number(glComponent));
         acc.set("count", Json::Value::number(count));
         acc.set("type", Json::Value::string(type));
         if (hasMinMax && minP && maxP) {
@@ -278,27 +282,75 @@ struct GltfBuilder {
             std::vector<Vec3> positions, norms;
             std::vector<Vec2> uvs;
             std::vector<uint32_t> indices;
+            // Deduplicate corners that share an original vertex, normal, and UV.
+            // Normals and positions are float in glTF, so key on their exact float
+            // bit patterns to avoid merging visibly different corners.
+            struct CornerKey {
+                int vertex = 0;
+                uint32_t bits[8] = {};
+                bool operator==(const CornerKey& other) const {
+                    return std::memcmp(this, &other, sizeof(CornerKey)) == 0;
+                }
+            };
+            struct CornerHash {
+                std::size_t operator()(const CornerKey& k) const {
+                    std::size_t h = static_cast<std::size_t>(k.vertex);
+                    for (uint32_t b : k.bits)
+                        h ^= static_cast<std::size_t>(b) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+                    return h;
+                }
+            };
+            auto floatBits = [](double v) {
+                const float f = static_cast<float>(v);
+                uint32_t bits = 0;
+                std::memcpy(&bits, &f, sizeof(bits));
+                return bits;
+            };
+            std::unordered_map<CornerKey, uint32_t, CornerHash> cornerMap;
+            cornerMap.reserve(mesh.faces.size() * 3);
             for (int fi : faceIndices) {
                 const auto& face = mesh.faces[static_cast<std::size_t>(fi)];
                 if (face.vertices.size() < 3) continue;
-                const std::size_t base = positions.size();
+                std::vector<uint32_t> faceCorners;
+                faceCorners.reserve(face.vertices.size());
                 for (std::size_t ci = 0; ci < face.vertices.size(); ++ci) {
                     const int vi = face.vertices[ci];
                     if (vi < 0 || static_cast<std::size_t>(vi) >= mesh.positions.size()) continue;
-                    const Vec3 p = mesh.positions[static_cast<std::size_t>(vi)];
-                    positions.push_back(yUp ? Vec3{p.x, p.z, -p.y} : p);
-                    Vec2 uv = ci < face.uvs.size() ? face.uvs[ci] : (face.uvs.empty() ? Vec2{} : face.uvs[ci % face.uvs.size()]);
-                    uvs.push_back(uv);
-                    Vec3 n = normals[static_cast<std::size_t>(fi)].empty()
-                                 ? MeshKernel::faceNormal(mesh, fi)
-                                 : normals[static_cast<std::size_t>(fi)][std::min(ci, normals[static_cast<std::size_t>(fi)].size() - 1)];
-                    norms.push_back(yUp ? Vec3{n.x, n.z, -n.y} : n);
+                    const Vec3 rawP = mesh.positions[static_cast<std::size_t>(vi)];
+                    const Vec3 p = yUp ? Vec3{rawP.x, rawP.z, -rawP.y} : rawP;
+                    const Vec2 uv = ci < face.uvs.size() ? face.uvs[ci]
+                                                         : (face.uvs.empty() ? Vec2{} : face.uvs[ci % face.uvs.size()]);
+                    const Vec3 rawN = normals[static_cast<std::size_t>(fi)].empty()
+                                          ? MeshKernel::faceNormal(mesh, fi)
+                                          : normals[static_cast<std::size_t>(fi)][std::min(
+                                                ci, normals[static_cast<std::size_t>(fi)].size() - 1)];
+                    const Vec3 n = yUp ? Vec3{rawN.x, rawN.z, -rawN.y} : rawN;
+                    CornerKey key;
+                    key.vertex = vi;
+                    key.bits[0] = floatBits(p.x); key.bits[1] = floatBits(p.y); key.bits[2] = floatBits(p.z);
+                    key.bits[3] = floatBits(n.x); key.bits[4] = floatBits(n.y); key.bits[5] = floatBits(n.z);
+                    key.bits[6] = floatBits(uv.x); key.bits[7] = floatBits(uv.y);
+                    auto found = cornerMap.find(key);
+                    uint32_t idx = 0;
+                    if (found == cornerMap.end()) {
+                        idx = static_cast<uint32_t>(positions.size());
+                        positions.push_back(p);
+                        norms.push_back(n);
+                        uvs.push_back(uv);
+                        cornerMap.emplace(key, idx);
+                    } else {
+                        idx = found->second;
+                    }
+                    faceCorners.push_back(idx);
                 }
-                const int added = static_cast<int>(positions.size() - base);
-                for (int i = 1; i + 1 < added; ++i) {
-                    indices.push_back(static_cast<uint32_t>(base));
-                    indices.push_back(static_cast<uint32_t>(base + static_cast<std::size_t>(i)));
-                    indices.push_back(static_cast<uint32_t>(base + static_cast<std::size_t>(i + 1)));
+                for (std::size_t i = 1; i + 1 < faceCorners.size(); ++i) {
+                    if (faceCorners[0] == faceCorners[i] || faceCorners[i] == faceCorners[i + 1] ||
+                        faceCorners[0] == faceCorners[i + 1]) {
+                        continue;
+                    }
+                    indices.push_back(faceCorners[0]);
+                    indices.push_back(faceCorners[i]);
+                    indices.push_back(faceCorners[i + 1]);
                 }
             }
             if (indices.empty()) continue;
@@ -311,11 +363,17 @@ struct GltfBuilder {
             for (const Vec3& p : positions) { putF32(posData, static_cast<float>(p.x)); putF32(posData, static_cast<float>(p.y)); putF32(posData, static_cast<float>(p.z)); }
             for (const Vec3& n : norms) { putF32(normData, static_cast<float>(n.x)); putF32(normData, static_cast<float>(n.y)); putF32(normData, static_cast<float>(n.z)); }
             for (const Vec2& uv : uvs) { putF32(uvData, static_cast<float>(uv.x)); putF32(uvData, static_cast<float>(uv.y)); }
-            for (uint32_t idx : indices) putU32(idxData, idx);
+            const bool useU16 = positions.size() <= 65535;
+            if (useU16) {
+                for (uint32_t idx : indices) putU16(idxData, static_cast<uint16_t>(idx));
+            } else {
+                for (uint32_t idx : indices) putU32(idxData, idx);
+            }
             const std::size_t posAcc = addAccessor(posData, "FLOAT", static_cast<int>(positions.size()), "VEC3", true, &minP, &maxP);
             const std::size_t normAcc = addAccessor(normData, "FLOAT", static_cast<int>(norms.size()), "VEC3");
             const std::size_t uvAcc = addAccessor(uvData, "FLOAT", static_cast<int>(uvs.size()), "VEC2");
-            const std::size_t idxAcc = addAccessor(idxData, "UNSIGNED_INT", static_cast<int>(indices.size()), "SCALAR");
+            const std::size_t idxAcc = addAccessor(idxData, useU16 ? "UNSIGNED_SHORT" : "UNSIGNED_INT",
+                                                   static_cast<int>(indices.size()), "SCALAR");
             Json::Value prim = Json::Value::object();
             Json::Value attrs = Json::Value::object();
             attrs.set("POSITION", Json::Value::number(static_cast<double>(posAcc)));

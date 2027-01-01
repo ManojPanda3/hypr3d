@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "hypr3d/util.hpp"
@@ -143,44 +146,80 @@ std::vector<CsgPolygon> meshToCsg(const Mesh& mesh) {
     return result;
 }
 
+struct CsgQuantKey {
+    long long x = 0, y = 0, z = 0;
+    bool operator==(const CsgQuantKey& other) const {
+        return x == other.x && y == other.y && z == other.z;
+    }
+};
+
+struct CsgQuantHash {
+    std::size_t operator()(const CsgQuantKey& key) const {
+        auto mix = [](std::uint64_t v) {
+            v ^= v >> 33;
+            v *= 0xff51afd7ed558ccdULL;
+            v ^= v >> 33;
+            return v;
+        };
+        std::uint64_t h = mix(static_cast<std::uint64_t>(key.x));
+        h ^= mix(static_cast<std::uint64_t>(key.y) + 0x9e3779b97f4a7c15ULL);
+        h ^= mix(static_cast<std::uint64_t>(key.z) + 0xbf58476d1ce4e5b9ULL);
+        return static_cast<std::size_t>(h);
+    }
+};
+
+struct CsgFaceHash {
+    std::size_t operator()(const std::vector<int>& v) const {
+        std::size_t h = v.size();
+        for (int x : v) h ^= static_cast<std::size_t>(x) + 0x9e3779b9U + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
 Mesh csgToMesh(const std::vector<CsgPolygon>& polygons,
                const std::vector<Material>& materials) {
     Mesh result;
     result.materials = materials;
     if (result.materials.empty()) result.materials.push_back(Material{});
-    const auto quantized = [](const Vec3& p) {
-        return std::to_string(std::llround(p.x * 1e7)) + ":" +
-               std::to_string(std::llround(p.y * 1e7)) + ":" +
-               std::to_string(std::llround(p.z * 1e7));
-    };
-    std::map<std::string, int> index;
-    std::set<std::vector<int>> seenFaces;
+    std::unordered_map<CsgQuantKey, int, CsgQuantHash> index;
+    index.reserve(polygons.size() * 3 + 16);
+    std::unordered_set<std::vector<int>, CsgFaceHash> seenFaces;
+    seenFaces.reserve(polygons.size() + 16);
     for (const CsgPolygon& polygon : polygons) {
         if (polygon.vertices.size() < 3) continue;
         Face face;
         face.material_slot = polygon.material;
         face.smooth = polygon.smooth;
-        bool valid = true;
         for (const CsgVertex& vertex : polygon.vertices) {
-            const std::string key = quantized(vertex.pos);
+            const CsgQuantKey key{
+                std::llround(vertex.pos.x * 1e7),
+                std::llround(vertex.pos.y * 1e7),
+                std::llround(vertex.pos.z * 1e7)};
             auto found = index.find(key);
             int vi = 0;
             if (found == index.end()) {
                 vi = static_cast<int>(result.positions.size());
                 result.positions.push_back(vertex.pos);
-                index[key] = vi;
+                index.emplace(key, vi);
             } else {
                 vi = found->second;
             }
+            if (!face.vertices.empty() && face.vertices.back() == vi) continue;
             face.vertices.push_back(vi);
             face.uvs.push_back(vertex.uv);
         }
-        std::set<int> unique(face.vertices.begin(), face.vertices.end());
-        if (unique.size() < 3 || face.material_slot < 0 ||
-            static_cast<std::size_t>(face.material_slot) >= result.materials.size()) {
-            valid = false;
+        if (face.vertices.size() > 1 && face.vertices.front() == face.vertices.back()) {
+            face.vertices.pop_back();
+            face.uvs.pop_back();
         }
-        if (!valid) continue;
+        if (face.vertices.size() < 3 || face.material_slot < 0 ||
+            static_cast<std::size_t>(face.material_slot) >= result.materials.size()) {
+            continue;
+        }
+        std::vector<int> unique = face.vertices;
+        std::sort(unique.begin(), unique.end());
+        unique.erase(std::unique(unique.begin(), unique.end()), unique.end());
+        if (unique.size() < 3) continue;
         // Deduplicate identical faces (same material and vertex shape).
         std::vector<int> key = face.vertices;
         key.push_back(face.material_slot);
@@ -207,83 +246,200 @@ Mesh triangulateCsgMesh(const Mesh& input) {
         hi.y = std::max(hi.y, p.y);
         hi.z = std::max(hi.z, p.z);
     }
-    const double scale = std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z, 1e-4});
+    const Vec3 span = hi - lo;
+    const double scale = std::max({span.x, span.y, span.z, 1e-4});
     const double tol = scale * 1e-6;
     const double tol2 = tol * tol;
+    const double minCrossArea2 = 4e-20;  // matches validator's 1e-10 face area limit
+
+    // Uniform grid over unique positions so T-junction insertion is not O(edges * vertices).
+    const std::size_t nPos = input.positions.size();
+    int nx = 1, ny = 1, nz = 1;
+    double cellX = 1.0, cellY = 1.0, cellZ = 1.0;
+    bool useGrid = nPos > 128;
+    std::vector<std::vector<int>> grid;
+    if (useGrid) {
+        const double cell = std::max(scale / 24.0, tol * 8.0);
+        nx = std::clamp(static_cast<int>(std::ceil(span.x / cell)), 1, 64);
+        ny = std::clamp(static_cast<int>(std::ceil(span.y / cell)), 1, 64);
+        nz = std::clamp(static_cast<int>(std::ceil(span.z / cell)), 1, 64);
+        cellX = span.x > tol ? span.x / nx : 1.0;
+        cellY = span.y > tol ? span.y / ny : 1.0;
+        cellZ = span.z > tol ? span.z / nz : 1.0;
+        grid.resize(static_cast<std::size_t>(nx) * ny * nz);
+        auto cellIndex = [&](const Vec3& p) {
+            const int ix = span.x > tol ? std::clamp(static_cast<int>((p.x - lo.x) / cellX), 0, nx - 1) : 0;
+            const int iy = span.y > tol ? std::clamp(static_cast<int>((p.y - lo.y) / cellY), 0, ny - 1) : 0;
+            const int iz = span.z > tol ? std::clamp(static_cast<int>((p.z - lo.z) / cellZ), 0, nz - 1) : 0;
+            return (static_cast<std::size_t>(iz) * ny + iy) * nx + ix;
+        };
+        for (std::size_t vi = 0; vi < nPos; ++vi) {
+            grid[cellIndex(input.positions[vi])].push_back(static_cast<int>(vi));
+        }
+    }
+
+    std::vector<int> stamp(nPos, -1);
+    int stampId = 0;
+    std::vector<int> expanded;
+    std::vector<Vec2> expandedUv;
     for (const Face& face : input.faces) {
         if (face.vertices.size() < 3) continue;
-        std::vector<int> expanded;
-        std::vector<Vec2> expandedUv;
+        expanded.clear();
+        expandedUv.clear();
+        if (++stampId == 0) {
+            std::fill(stamp.begin(), stamp.end(), -1);
+            stampId = 1;
+        }
         const std::size_t n = face.vertices.size();
+        for (int vi : face.vertices) {
+            if (vi >= 0 && static_cast<std::size_t>(vi) < nPos) {
+                stamp[static_cast<std::size_t>(vi)] = stampId;
+            }
+        }
         for (std::size_t i = 0; i < n; ++i) {
             const int a = face.vertices[i];
             const int b = face.vertices[(i + 1) % n];
+            if (a < 0 || b < 0 || static_cast<std::size_t>(a) >= nPos ||
+                static_cast<std::size_t>(b) >= nPos) {
+                continue;
+            }
             const Vec3& pa = input.positions[static_cast<std::size_t>(a)];
             const Vec3& pb = input.positions[static_cast<std::size_t>(b)];
             const Vec2 ua = i < face.uvs.size() ? face.uvs[i] : Vec2{};
             const Vec2 ub = i + 1 < face.uvs.size()
                                 ? face.uvs[i + 1]
                                 : (face.uvs.empty() ? Vec2{} : face.uvs[i]);
-            expanded.push_back(a);
-            expandedUv.push_back(ua);
+            if (expanded.empty() || expanded.back() != a) {
+                expanded.push_back(a);
+                expandedUv.push_back(ua);
+            }
             const Vec3 ab = pb - pa;
             const double len2 = ab.lengthSquared();
             if (len2 <= tol2) continue;
             std::vector<std::pair<double, int>> cuts;
-            for (std::size_t vi = 0; vi < input.positions.size(); ++vi) {
-                if (static_cast<int>(vi) == a || static_cast<int>(vi) == b) continue;
-                const Vec3& p = input.positions[vi];
+            auto considerVertex = [&](int vi) {
+                if (static_cast<int>(vi) == a || static_cast<int>(vi) == b) return;
+                const Vec3& p = input.positions[static_cast<std::size_t>(vi)];
                 const double t = (p - pa).dot(ab) / len2;
-                if (t <= 1e-6 || t >= 1.0 - 1e-6) continue;
+                if (t <= 1e-6 || t >= 1.0 - 1e-6) return;
                 const Vec3 closest = pa + ab * t;
-                if ((p - closest).lengthSquared() > tol2) continue;
-                cuts.emplace_back(t, static_cast<int>(vi));
-            }
-            std::sort(cuts.begin(), cuts.end(),
-                      [](const auto& left, const auto& right) {
-                          if (left.first != right.first) return left.first < right.first;
-                          return left.second < right.second;
-                      });
-            int last = a;
-            for (const auto& cut : cuts) {
-                if (cut.second == last) continue;
-                bool duplicate = false;
-                for (const int existing : expanded) {
-                    if (existing == cut.second) {
-                        duplicate = true;
-                        break;
+                if ((p - closest).lengthSquared() > tol2) return;
+                cuts.emplace_back(t, vi);
+            };
+            if (useGrid) {
+                const double minX = std::min(pa.x, pb.x) - tol;
+                const double maxX = std::max(pa.x, pb.x) + tol;
+                const double minY = std::min(pa.y, pb.y) - tol;
+                const double maxY = std::max(pa.y, pb.y) + tol;
+                const double minZ = std::min(pa.z, pb.z) - tol;
+                const double maxZ = std::max(pa.z, pb.z) + tol;
+                const int ix0 = span.x > tol ? std::clamp(static_cast<int>(std::floor((minX - lo.x) / cellX)), 0, nx - 1) : 0;
+                const int ix1 = span.x > tol ? std::clamp(static_cast<int>(std::floor((maxX - lo.x) / cellX)), 0, nx - 1) : 0;
+                const int iy0 = span.y > tol ? std::clamp(static_cast<int>(std::floor((minY - lo.y) / cellY)), 0, ny - 1) : 0;
+                const int iy1 = span.y > tol ? std::clamp(static_cast<int>(std::floor((maxY - lo.y) / cellY)), 0, ny - 1) : 0;
+                const int iz0 = span.z > tol ? std::clamp(static_cast<int>(std::floor((minZ - lo.z) / cellZ)), 0, nz - 1) : 0;
+                const int iz1 = span.z > tol ? std::clamp(static_cast<int>(std::floor((maxZ - lo.z) / cellZ)), 0, nz - 1) : 0;
+                for (int iz = iz0; iz <= iz1; ++iz) {
+                    for (int iy = iy0; iy <= iy1; ++iy) {
+                        for (int ix = ix0; ix <= ix1; ++ix) {
+                            const auto& cell = grid[(static_cast<std::size_t>(iz) * ny + iy) * nx + ix];
+                            for (int vi : cell) considerVertex(vi);
+                        }
                     }
                 }
-                if (duplicate) continue;
+            } else {
+                for (std::size_t vi = 0; vi < nPos; ++vi) {
+                    considerVertex(static_cast<int>(vi));
+                }
+            }
+            std::sort(cuts.begin(), cuts.end(), [](const auto& left, const auto& right) {
+                if (left.first != right.first) return left.first < right.first;
+                return left.second < right.second;
+            });
+            for (const auto& cut : cuts) {
+                const std::size_t vi = static_cast<std::size_t>(cut.second);
+                if (stamp[vi] == stampId) continue;
+                stamp[vi] = stampId;
                 expanded.push_back(cut.second);
                 expandedUv.push_back(lerp(ua, ub, cut.first));
-                last = cut.second;
             }
         }
-        if (expanded.size() < 3) continue;
-        Vec3 center{};
-        Vec2 centerUv{};
-        for (std::size_t i = 0; i < expanded.size(); ++i) {
-            center = center + input.positions[static_cast<std::size_t>(expanded[i])];
-            centerUv = centerUv + expandedUv[i];
+        if (expanded.size() > 1 && expanded.front() == expanded.back()) {
+            expanded.pop_back();
+            expandedUv.pop_back();
         }
-        center = center / static_cast<double>(expanded.size());
-        centerUv = centerUv / static_cast<double>(expanded.size());
-        const int centerIndex = static_cast<int>(result.positions.size());
-        result.positions.push_back(center);
-        const std::size_t en = expanded.size();
-        for (std::size_t i = 0; i < en; ++i) {
-            const int a = expanded[i];
-            const int b = expanded[(i + 1) % en];
-            const Vec3& pa = input.positions[static_cast<std::size_t>(a)];
-            const Vec3& pb = input.positions[static_cast<std::size_t>(b)];
-            if ((pa - center).cross(pb - center).lengthSquared() <= tol2 * tol2) continue;
+        if (expanded.size() < 3) continue;
+        // Ear-clip the convex polygon. Unlike a naive fan this stays watertight
+        // when T-junction points make boundary edges collinear, and it uses
+        // the minimum n-2 triangles without adding center vertices.
+        std::vector<int> polyIdx = expanded;
+        std::vector<Vec2> polyUv = expandedUv;
+        Vec3 polyNormal{};
+        for (std::size_t i = 0; i < polyIdx.size(); ++i) {
+            const Vec3& a = input.positions[static_cast<std::size_t>(polyIdx[i])];
+            const Vec3& b = input.positions[static_cast<std::size_t>(polyIdx[(i + 1) % polyIdx.size()])];
+            polyNormal.x += (a.y - b.y) * (a.z + b.z);
+            polyNormal.y += (a.z - b.z) * (a.x + b.x);
+            polyNormal.z += (a.x - b.x) * (a.y + b.y);
+        }
+        if (polyNormal.lengthSquared() <= minCrossArea2) continue;
+        auto emitTriangle = [&](int ia, int ib, int ic, const Vec2& ua, const Vec2& ub,
+                                const Vec2& uc) {
+            if (ia == ib || ib == ic || ia == ic) return;
+            const Vec3& pa = input.positions[static_cast<std::size_t>(ia)];
+            const Vec3& pb = input.positions[static_cast<std::size_t>(ib)];
+            const Vec3& pc = input.positions[static_cast<std::size_t>(ic)];
+            if ((pb - pa).cross(pc - pa).lengthSquared() <= minCrossArea2) return;
             Face triangle;
-            triangle.vertices = {centerIndex, a, b};
-            triangle.uvs = {centerUv, expandedUv[i], expandedUv[(i + 1) % en]};
+            triangle.vertices = {ia, ib, ic};
+            triangle.uvs = {ua, ub, uc};
             triangle.material_slot = face.material_slot;
             triangle.smooth = face.smooth;
             result.faces.push_back(std::move(triangle));
+        };
+        std::size_t guard = 0;
+        const double epsTurn = minCrossArea2;
+        while (polyIdx.size() > 3 && guard++ < 4096) {
+            bool clipped = false;
+            const std::size_t m = polyIdx.size();
+            for (std::size_t i = 0; i < m; ++i) {
+                const std::size_t pi = (i + m - 1) % m;
+                const std::size_t ni = (i + 1) % m;
+                const Vec3& pp = input.positions[static_cast<std::size_t>(polyIdx[pi])];
+                const Vec3& pc = input.positions[static_cast<std::size_t>(polyIdx[i])];
+                const Vec3& pn = input.positions[static_cast<std::size_t>(polyIdx[ni])];
+                const Vec3 triN = (pc - pp).cross(pn - pp);
+                const double triLen2 = triN.lengthSquared();
+                if (triLen2 <= epsTurn || triN.dot(polyNormal) <= 0.0) continue;
+                // Reject this ear if the diagonal prev->next passes through another
+                // boundary vertex (a collinear T-junction chain or on-edge vertex).
+                const Vec3 diag = pn - pp;
+                const double diagLen2 = diag.lengthSquared();
+                bool blocked = false;
+                if (diagLen2 > tol2) {
+                    for (std::size_t k = 0; k < m; ++k) {
+                        if (k == pi || k == i || k == ni) continue;
+                        const Vec3& pq = input.positions[static_cast<std::size_t>(polyIdx[k])];
+                        const double t = (pq - pp).dot(diag) / diagLen2;
+                        if (t <= 1e-6 || t >= 1.0 - 1e-6) continue;
+                        const Vec3 closest = pp + diag * t;
+                        if ((pq - closest).lengthSquared() <= tol2) {
+                            blocked = true;
+                            break;
+                        }
+                    }
+                }
+                if (blocked) continue;
+                emitTriangle(polyIdx[pi], polyIdx[i], polyIdx[ni], polyUv[pi], polyUv[i], polyUv[ni]);
+                polyIdx.erase(polyIdx.begin() + static_cast<std::ptrdiff_t>(i));
+                polyUv.erase(polyUv.begin() + static_cast<std::ptrdiff_t>(i));
+                clipped = true;
+                break;
+            }
+            if (!clipped) break;
+        }
+        if (polyIdx.size() == 3) {
+            emitTriangle(polyIdx[0], polyIdx[1], polyIdx[2], polyUv[0], polyUv[1], polyUv[2]);
         }
     }
     result.seams = {};
@@ -406,16 +562,16 @@ struct BspNode {
         if (back) back->clipTo(other);
     }
 
+    void appendPolygons(std::vector<CsgPolygon>& out) const {
+        out.insert(out.end(), polygons.begin(), polygons.end());
+        if (front) front->appendPolygons(out);
+        if (back) back->appendPolygons(out);
+    }
+
     std::vector<CsgPolygon> allPolygons() const {
-        std::vector<CsgPolygon> result = polygons;
-        if (front) {
-            auto frontList = front->allPolygons();
-            result.insert(result.end(), frontList.begin(), frontList.end());
-        }
-        if (back) {
-            auto backList = back->allPolygons();
-            result.insert(result.end(), backList.begin(), backList.end());
-        }
+        std::vector<CsgPolygon> result;
+        result.reserve(polygons.size());
+        appendPolygons(result);
         return result;
     }
 

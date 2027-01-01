@@ -24,6 +24,10 @@ struct Triangle {
     Vec3 n[3];
     Vec2 uv[3];
     Rgb color;
+    Rgb emissive;
+    double alpha = 1.0;
+    double metallic = 0.0;
+    double roughness = 0.5;
     int material_slot = 0;
     std::string object;
 };
@@ -33,6 +37,10 @@ struct DrawItem {
     Vec3 n;
     Vec2 uv;
     Rgb color;
+    Rgb emissive;
+    double alpha = 1.0;
+    double metallic = 0.0;
+    double roughness = 0.5;
     int material_slot = 0;
     std::string object;
 };
@@ -106,11 +114,19 @@ void collectTriangles(const Document& doc, const Options& options, std::vector<T
             const auto& face = mesh.faces[fi];
             if (face.vertices.size() < 3) continue;
             Rgb color{0.74, 0.78, 0.84};
+            Rgb emissive{0.0, 0.0, 0.0};
+            double alpha = 1.0;
+            double metallic = 0.0;
+            double roughness = 0.5;
             int slot = 0;
             if (!mesh.materials.empty()) {
                 slot = std::clamp(face.material_slot, 0, static_cast<int>(mesh.materials.size()) - 1);
                 const auto& mat = mesh.materials[slot];
                 color = {mat.base_color.x, mat.base_color.y, mat.base_color.z};
+                emissive = {mat.emissive.x, mat.emissive.y, mat.emissive.z};
+                alpha = std::clamp(mat.alpha, 0.0, 1.0);
+                metallic = std::clamp(mat.metallic, 0.0, 1.0);
+                roughness = std::clamp(mat.roughness, 0.0, 1.0);
             }
             auto getUv = [&](std::size_t corner) -> Vec2 {
                 if (corner < face.uvs.size()) return face.uvs[corner];
@@ -121,6 +137,10 @@ void collectTriangles(const Document& doc, const Options& options, std::vector<T
                 const std::size_t corners[3] = {0, c, c + 1};
                 Triangle tri;
                 tri.color = color;
+                tri.emissive = emissive;
+                tri.alpha = alpha;
+                tri.metallic = metallic;
+                tri.roughness = roughness;
                 tri.material_slot = face.material_slot;
                 tri.object = name;
                 bool valid = true;
@@ -154,17 +174,37 @@ void collectTriangles(const Document& doc, const Options& options, std::vector<T
     }
 }
 
+uint8_t colorByte(double v) {
+    if (!std::isfinite(v)) return 0;
+    return static_cast<uint8_t>(std::clamp(v, 0.0, 1.0) * 255.0 + 0.5);
+}
+
 void writePixel(Image& image, int x, int y, Rgb c, bool transparent, double alpha = 1.0) {
     if (x < 0 || y < 0 || x >= image.width || y >= image.height) return;
-    auto clampByte = [](double v) -> uint8_t {
-        if (!std::isfinite(v)) return 0;
-        return static_cast<uint8_t>(std::clamp(v, 0.0, 1.0) * 255.0 + 0.5);
-    };
     const std::size_t idx = (static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x)) * 4;
-    image.rgba[idx + 0] = clampByte(c.r);
-    image.rgba[idx + 1] = clampByte(c.g);
-    image.rgba[idx + 2] = clampByte(c.b);
-    image.rgba[idx + 3] = transparent ? clampByte(alpha) : 255;
+    image.rgba[idx + 0] = colorByte(c.r);
+    image.rgba[idx + 1] = colorByte(c.g);
+    image.rgba[idx + 2] = colorByte(c.b);
+    image.rgba[idx + 3] = transparent ? colorByte(alpha) : 255;
+}
+
+// Source-over compositing with straight (unpremultiplied) alpha.
+void blendPixel(Image& image, int x, int y, Rgb c, double alpha) {
+    if (x < 0 || y < 0 || x >= image.width || y >= image.height) return;
+    alpha = std::clamp(alpha, 0.0, 1.0);
+    if (alpha <= 0.0) return;
+    const std::size_t idx = (static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x)) * 4;
+    const double src[3] = {std::clamp(c.r, 0.0, 1.0), std::clamp(c.g, 0.0, 1.0),
+                           std::clamp(c.b, 0.0, 1.0)};
+    const double dstA = static_cast<double>(image.rgba[idx + 3]) / 255.0;
+    const double outA = alpha + dstA * (1.0 - alpha);
+    if (outA <= 1e-9) return;
+    for (int k = 0; k < 3; ++k) {
+        const double dstC = static_cast<double>(image.rgba[idx + static_cast<std::size_t>(k)]) / 255.0;
+        const double outC = (src[k] * alpha + dstC * dstA * (1.0 - alpha)) / outA;
+        image.rgba[idx + static_cast<std::size_t>(k)] = colorByte(outC);
+    }
+    image.rgba[idx + 3] = colorByte(outA);
 }
 
 void drawLine(Image& image, int x0, int y0, int x1, int y1, Rgb color) {
@@ -190,7 +230,7 @@ void renderView(Image& image, const Pane& pane, const ViewDef& vd,
                 const Vec3& boundsMax, const Options& options, const std::string& mode) {
     (void)boundsMin;
     (void)boundsMax;
-    int w = pane.width, h = pane.height;
+    const int w = pane.width, h = pane.height;
     if (w <= 0 || h <= 0) return;
     const bool studio = options.background == "studio";
     Rgb background{0.09, 0.11, 0.14};
@@ -211,8 +251,7 @@ void renderView(Image& image, const Pane& pane, const ViewDef& vd,
     }
 
     for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x)
-        {
+        for (int x = 0; x < w; ++x) {
             Rgb bg = background;
             if (studio && (mode == "shaded" || mode == "section")) {
                 const double t = h > 1 ? static_cast<double>(y) / static_cast<double>(h - 1) : 0.0;
@@ -232,81 +271,143 @@ void renderView(Image& image, const Pane& pane, const ViewDef& vd,
         minV = std::min(minV, v); maxV = std::max(maxV, v);
         minW = std::min(minW, wv); maxW = std::max(maxW, wv);
     };
-    // use triangle vertices only so exact bounds cover geometry
     for (const auto& t : triangles)
         for (int k = 0; k < 3; ++k) consider(t.p[k]);
     if (!std::isfinite(minU)) return;
-    double spanU = std::max(maxU - minU, 1e-4), spanV = std::max(maxV - minV, 1e-4);
-    double centerU = (minU + maxU) * 0.5, centerV = (minV + maxV) * 0.5;
-    const double margin = 1.18;
-    const double scale = std::min(static_cast<double>(w) / (spanU * margin), static_cast<double>(h) / (spanV * margin));
+    const double spanU = std::max(maxU - minU, 1e-4);
+    const double spanV = std::max(maxV - minV, 1e-4);
+    const double spanW = std::max(maxW - minW, 1e-4);
+    const double centerU = (minU + maxU) * 0.5;
+    const double centerV = (minV + maxV) * 0.5;
     const double centerW = (minW + maxW) * 0.5;
+    const double margin = 1.18;
+    const double scale = std::min(static_cast<double>(w) / (spanU * margin),
+                                  static_cast<double>(h) / (spanV * margin));
+
+    double cameraDistance = 0.0;
+    double perspectiveFocal = 1.0;
+    if (options.perspective) {
+        const double fov = std::clamp(options.fov, 5.0, 120.0);
+        perspectiveFocal = (static_cast<double>(h) * 0.5) / std::tan(fov * kPi / 360.0);
+        // Find the smallest camera distance that fits every view-space bbox corner
+        // inside the requested vertical FOV with the same framing margin as ortho.
+        const double halfU = spanU * 0.5;
+        const double halfV = spanV * 0.5;
+        const double halfW = spanW * 0.5;
+        double need = 0.0;
+        for (double sw : {-halfW, halfW}) {
+            for (double sv : {-halfV, halfV}) {
+                for (double su : {-halfU, halfU}) {
+                    const double reqU = std::abs(su) * perspectiveFocal * margin /
+                                        (static_cast<double>(w) * 0.5);
+                    const double reqV = std::abs(sv) * perspectiveFocal * margin /
+                                        (static_cast<double>(h) * 0.5);
+                    need = std::max(need, sw + std::max(reqU, reqV));
+                }
+            }
+        }
+        cameraDistance = need + std::max(1e-4, 0.02 * std::max({spanU, spanV, spanW}));
+    }
+    const Vec3 centerWorld = vd.right * centerU + vd.up * centerV + vd.forward * centerW;
+    const Vec3 cameraPos = centerWorld + vd.forward * cameraDistance;
+
+    auto project = [&](const Vec3& p, double& sx, double& sy, double& depth) {
+        const double u = p.dot(vd.right) - centerU;
+        const double v = p.dot(vd.up) - centerV;
+        const double wrel = p.dot(vd.forward) - centerW;
+        if (options.perspective) {
+            const double d = std::max(cameraDistance - wrel, 1e-4);
+            const double f = perspectiveFocal / d;
+            sx = static_cast<double>(w) * 0.5 + u * f;
+            sy = static_cast<double>(h) * 0.5 - v * f;
+            depth = d;  // smaller is closer
+        } else {
+            sx = static_cast<double>(w) * 0.5 + u * scale;
+            sy = static_cast<double>(h) * 0.5 - v * scale;
+            depth = -wrel;  // smaller is closer
+        }
+    };
 
     if (studio && !options.transparent) {
         // Soft contact shadow anchored under the projected bounding box.
-        const double sxMin = w * 0.5 + (minU - centerU) * scale;
-        const double sxMax = w * 0.5 + (maxU - centerU) * scale;
-        const double syMin = h * 0.5 - (maxV - centerV) * scale;
-        const double syMax = h * 0.5 - (minV - centerV) * scale;
-        const double cx = (sxMin + sxMax) * 0.5;
-        const double cy = syMax - (syMax - syMin) * 0.04;
-        const double rx = std::max(4.0, (sxMax - sxMin) * 0.46);
-        const double ry = std::max(3.0, (syMax - syMin) * 0.09);
-        const int x0 = std::max(0, static_cast<int>(std::floor(cx - rx)));
-        const int x1 = std::min(w - 1, static_cast<int>(std::ceil(cx + rx)));
-        const int y0 = std::max(0, static_cast<int>(std::floor(cy - ry * 2.0)));
-        const int y1 = std::min(h - 1, static_cast<int>(std::ceil(cy + ry * 2.0)));
-        for (int yy = y0; yy <= y1; ++yy) {
-            for (int xx = x0; xx <= x1; ++xx) {
-                const double dx = (xx + 0.5 - cx) / rx;
-                const double dy = (yy + 0.5 - cy) / ry;
-                const double d = dx * dx + dy * dy;
-                if (d >= 1.0) continue;
-                const double strength = 0.26 * (1.0 - d) * (1.0 - d);
-                const std::size_t idx = (static_cast<std::size_t>(pane.y0 + yy) * image.width +
-                                         static_cast<std::size_t>(pane.x0 + xx)) * 4;
-                for (int c = 0; c < 3; ++c) {
-                    image.rgba[idx + static_cast<std::size_t>(c)] = static_cast<uint8_t>(
-                        std::clamp(image.rgba[idx + static_cast<std::size_t>(c)] * (1.0 - strength), 0.0, 255.0));
+        double sxMin = std::numeric_limits<double>::infinity();
+        double sxMax = -std::numeric_limits<double>::infinity();
+        double syMin = std::numeric_limits<double>::infinity();
+        double syMax = -std::numeric_limits<double>::infinity();
+        for (const auto& tri : triangles) {
+            for (int k = 0; k < 3; ++k) {
+                double sx = 0.0, sy = 0.0, d = 0.0;
+                project(tri.p[k], sx, sy, d);
+                sxMin = std::min(sxMin, sx); sxMax = std::max(sxMax, sx);
+                syMin = std::min(syMin, sy); syMax = std::max(syMax, sy);
+            }
+        }
+        if (std::isfinite(sxMin) && sxMax > sxMin && syMax > syMin) {
+            const double cx = (sxMin + sxMax) * 0.5;
+            const double cy = syMax - (syMax - syMin) * 0.04;
+            const double rx = std::max(4.0, (sxMax - sxMin) * 0.46);
+            const double ry = std::max(3.0, (syMax - syMin) * 0.09);
+            const int x0 = std::max(0, static_cast<int>(std::floor(cx - rx)));
+            const int x1 = std::min(w - 1, static_cast<int>(std::ceil(cx + rx)));
+            const int y0 = std::max(0, static_cast<int>(std::floor(cy - ry * 2.0)));
+            const int y1 = std::min(h - 1, static_cast<int>(std::ceil(cy + ry * 2.0)));
+            for (int yy = y0; yy <= y1; ++yy) {
+                for (int xx = x0; xx <= x1; ++xx) {
+                    const double dx = (xx + 0.5 - cx) / rx;
+                    const double dy = (yy + 0.5 - cy) / ry;
+                    const double d = dx * dx + dy * dy;
+                    if (d >= 1.0) continue;
+                    const double strength = 0.26 * (1.0 - d) * (1.0 - d);
+                    const std::size_t idx = (static_cast<std::size_t>(pane.y0 + yy) * image.width +
+                                             static_cast<std::size_t>(pane.x0 + xx)) * 4;
+                    for (int c = 0; c < 3; ++c) {
+                        image.rgba[idx + static_cast<std::size_t>(c)] = static_cast<uint8_t>(
+                            std::clamp(image.rgba[idx + static_cast<std::size_t>(c)] * (1.0 - strength), 0.0, 255.0));
+                    }
                 }
             }
         }
     }
 
-    auto project = [&](const Vec3& p, double& sx, double& sy, double& depth) {
-        const double u = p.dot(vd.right) - centerU;
-        const double v = p.dot(vd.up) - centerV;
-        const double wv = p.dot(vd.forward);
-        double factor = scale;
-        if (options.perspective) {
-            const double distance = std::max((maxW - minW) * 2.0 + 1.0, 1.0);
-            const double f = 1.0 / std::tan(std::max(5.0, std::min(120.0, options.fov)) * kPi / 360.0);
-            const double radius = std::max(spanU, spanV) * 0.5 * margin;
-            const double denom = std::max(0.1, distance - (wv - centerW));
-            factor = static_cast<double>(std::min(w, h)) * 0.5 * f * radius * 2.0 / denom;
-        }
-        sx = w * 0.5 + u * factor;
-        sy = h * 0.5 - v * factor;
-        depth = wv;
-    };
-
-    // depth buffer, initialized to -inf (camera is +forward). We want larger depth closer? camera at +forward.
-    std::vector<float> zbuf(static_cast<std::size_t>(w) * h, -std::numeric_limits<float>::infinity());
-    std::vector<uint8_t> covered(static_cast<std::size_t>(w) * h, 0);
+    // Depth buffer: smaller depth is closer. Translucent triangles are drawn
+    // afterwards in back-to-front order against this opaque depth buffer.
+    std::vector<float> zbuf(static_cast<std::size_t>(w) * h, std::numeric_limits<float>::infinity());
 
     // view-space light direction relative to camera
     const Vec3 lightDir = normalizedOr(vd.forward + vd.up * 0.45 + vd.right * -0.35, vd.forward);
 
-    for (const auto& tri : triangles) {
-        // section clipping: keep points with z <= sectionHeight
+    std::vector<int> opaqueIndices;
+    std::vector<int> transparentIndices;
+    opaqueIndices.reserve(triangles.size());
+    for (std::size_t i = 0; i < triangles.size(); ++i) {
+        if (mode == "shaded" && triangles[i].alpha < 0.999) {
+            transparentIndices.push_back(static_cast<int>(i));
+        } else {
+            opaqueIndices.push_back(static_cast<int>(i));
+        }
+    }
+    auto sortDepth = [&](const Triangle& tri) {
+        const Vec3 c = (tri.p[0] + tri.p[1] + tri.p[2]) / 3.0;
+        const double wrel = c.dot(vd.forward) - centerW;
+        return options.perspective ? (cameraDistance - wrel) : (-wrel);
+    };
+    std::sort(transparentIndices.begin(), transparentIndices.end(), [&](int lhs, int rhs) {
+        return sortDepth(triangles[static_cast<std::size_t>(lhs)]) >
+               sortDepth(triangles[static_cast<std::size_t>(rhs)]);
+    });
+
+    auto drawTriangle = [&](const Triangle& tri, bool transparentPass) {
         std::vector<DrawItem> poly;
-        const char sectionAxis = options.section_axis;
-        const double sectionZ = options.section_pos;
+        poly.reserve(3);
         for (int k = 0; k < 3; ++k) {
-            poly.push_back({tri.p[k], tri.n[k], tri.uv[k], tri.color, tri.material_slot, tri.object});
+            poly.push_back({tri.p[k], tri.n[k], tri.uv[k], tri.color, tri.emissive,
+                            tri.alpha, tri.metallic, tri.roughness, tri.material_slot,
+                            tri.object});
         }
         if (mode == "section") {
             std::vector<DrawItem> clipped;
+            const char sectionAxis = options.section_axis;
+            const double sectionZ = options.section_pos;
             for (std::size_t i = 0; i < poly.size(); ++i) {
                 const DrawItem& a = poly[i];
                 const DrawItem& b = poly[(i + 1) % poly.size()];
@@ -322,15 +423,17 @@ void renderView(Image& image, const Pane& pane, const ViewDef& vd,
                     ip.p = a.p * (1.0 - tt) + b.p * tt;
                     ip.n = normalizedOr(a.n * (1.0 - tt) + b.n * tt, a.n);
                     ip.uv = a.uv * (1.0 - tt) + b.uv * tt;
-                    ip.color = a.color; ip.material_slot = a.material_slot; ip.object = a.object;
+                    ip.color = a.color; ip.emissive = a.emissive;
+                    ip.alpha = a.alpha; ip.metallic = a.metallic;
+                    ip.roughness = a.roughness;
+                    ip.material_slot = a.material_slot; ip.object = a.object;
                     clipped.push_back(ip);
                 }
             }
             poly = std::move(clipped);
         }
-        if (poly.size() < 3) continue;
+        if (poly.size() < 3) return;
 
-        // Wire mode: draw face/tri edges
         if (mode == "wire") {
             for (std::size_t i = 0; i < poly.size(); ++i) {
                 double x1, y1, d1, x2, y2, d2;
@@ -342,10 +445,10 @@ void renderView(Image& image, const Pane& pane, const ViewDef& vd,
                 const int iy2 = static_cast<int>(std::lround(pane.y0 + y2));
                 drawLine(image, ix1, iy1, ix2, iy2, {0.85, 0.92, 1.0});
             }
-            continue;
+            return;
         }
 
-        // Rasterize triangle fan of polygon with barycentric interpolation
+        // Rasterize triangle fan of the (possibly clipped) polygon.
         for (std::size_t fi = 1; fi + 1 < poly.size(); ++fi) {
             const DrawItem& a = poly[0];
             const DrawItem& b = poly[fi];
@@ -369,63 +472,111 @@ void renderView(Image& image, const Pane& pane, const ViewDef& vd,
                     const double w1 = ((cx - x) * (ay - y) - (cy - y) * (ax - x)) / area;
                     const double w2 = 1.0 - w0 - w1;
                     if (w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6) continue;
-                    const double depth = w0 * ad + w1 * bd + w2 * cd;
+                    double c0 = w0, c1 = w1, c2 = w2;
+                    double depth = 0.0;
+                    if (options.perspective) {
+                        const double inv0 = 1.0 / std::max(ad, 1e-9);
+                        const double inv1 = 1.0 / std::max(bd, 1e-9);
+                        const double inv2 = 1.0 / std::max(cd, 1e-9);
+                        const double denom = w0 * inv0 + w1 * inv1 + w2 * inv2;
+                        if (denom <= 1e-12) continue;
+                        c0 = w0 * inv0 / denom;
+                        c1 = w1 * inv1 / denom;
+                        c2 = w2 * inv2 / denom;
+                        depth = 1.0 / denom;
+                    } else {
+                        depth = w0 * ad + w1 * bd + w2 * cd;
+                    }
                     const std::size_t zi = static_cast<std::size_t>(py) * h + static_cast<std::size_t>(px);
-                    // larger depth means closer to camera
-                    if (depth <= zbuf[zi]) continue;
-                    zbuf[zi] = static_cast<float>(depth);
-                    covered[zi] = 1;
+                    if (depth >= zbuf[zi]) continue;
+                    if (!transparentPass) {
+                        zbuf[zi] = static_cast<float>(depth);
+                    }
                     const Vec3 n = options.smooth
-                        ? normalizedOr(a.n * w0 + b.n * w1 + c.n * w2, vd.forward)
+                        ? normalizedOr(a.n * c0 + b.n * c1 + c.n * c2, vd.forward)
                         : normalizedOr((b.p - a.p).cross(c.p - a.p), vd.forward);
-                    const Vec3 p = a.p * w0 + b.p * w1 + c.p * w2;
-                    const Vec2 uv = a.uv * w0 + b.uv * w1 + c.uv * w2;
-                    Rgb color = a.color;
+                    const Vec3 p = a.p * c0 + b.p * c1 + c.p * c2;
+                    const Vec2 uv = a.uv * c0 + b.uv * c1 + c.uv * c2;
+
                     if (mode == "shaded" || mode == "section") {
-                        const double diffuse = std::max(0.0, n.dot(lightDir));
-                        double shade = 0.28 + 0.72 * diffuse;
-                        if (mode == "section") color = {0.68, 0.72, 0.78};
-                        if (options.transparent) {
-                            // write semi-transparent for materials with alpha < 1
-                            color = {color.r * shade, color.g * shade, color.b * shade};
-                            writePixel(image, pane.x0 + px, pane.y0 + py, color, true, 0.85);
+                        const Vec3 viewDir = options.perspective
+                            ? normalizedOr(cameraPos - p, vd.forward)
+                            : vd.forward;
+                        Vec3 nLit = n;
+                        if (nLit.dot(viewDir) < 0.0) nLit = -nLit;
+                        Rgb base = a.color;
+                        Rgb emissive = a.emissive;
+                        double alpha = std::clamp(a.alpha, 0.0, 1.0);
+                        double metallic = std::clamp(a.metallic, 0.0, 1.0);
+                        double roughness = std::clamp(a.roughness, 0.04, 1.0);
+                        if (mode == "section") {
+                            base = {0.68, 0.72, 0.78};
+                            emissive = {0.0, 0.0, 0.0};
+                            alpha = 1.0;
+                            metallic = 0.0;
+                            roughness = 0.6;
+                        }
+                        const Vec3 H = normalizedOr(lightDir + viewDir, viewDir);
+                        const double ndl = std::max(0.0, nLit.dot(lightDir));
+                        const double ndh = std::max(0.0, nLit.dot(H));
+                        const double ndv = std::max(0.0, nLit.dot(viewDir));
+                        const double fresnel = std::pow(1.0 - ndv, 5.0);
+                        const double shininess = 4.0 + 196.0 * (1.0 - roughness) * (1.0 - roughness);
+                        const double specLobe = std::pow(ndh, shininess);
+                        const double specStrength = (0.15 + 0.85 * metallic) *
+                                                    (0.35 + 0.65 * specLobe);
+                        const Rgb specColor{base.r * (1.0 - metallic) + metallic,
+                                            base.g * (1.0 - metallic) + metallic,
+                                            base.b * (1.0 - metallic) + metallic};
+                        const double ambient = 0.28 + 0.08 * std::max(0.0, nLit.dot(vd.up));
+                        const double diffuse = ambient + 0.74 * ndl;
+                        const double diffuseWeight = 1.0 - 0.40 * metallic;
+                        const double envTerm = metallic * (0.10 + 0.30 * (1.0 - roughness));
+                        const double specTerm = specLobe * specStrength + envTerm + fresnel * 0.06;
+                        Rgb color{
+                            base.r * diffuseWeight * diffuse + specColor.r * specTerm + emissive.r,
+                            base.g * diffuseWeight * diffuse + specColor.g * specTerm + emissive.g,
+                            base.b * diffuseWeight * diffuse + specColor.b * specTerm + emissive.b};
+                        if (transparentPass) {
+                            blendPixel(image, pane.x0 + px, pane.y0 + py, color, alpha);
                         } else {
-                            color = {color.r * shade, color.g * shade, color.b * shade};
                             writePixel(image, pane.x0 + px, pane.y0 + py, color, false);
                         }
                     } else if (mode == "clay") {
                         const double diffuse = std::max(0.0, n.dot(lightDir));
                         const double shade = 0.22 + 0.78 * diffuse;
-                        color = {0.72 * shade, 0.71 * shade, 0.69 * shade};
-                        writePixel(image, pane.x0 + px, pane.y0 + py, color, options.transparent, 1.0);
+                        Rgb color{0.72 * shade, 0.71 * shade, 0.69 * shade};
+                        writePixel(image, pane.x0 + px, pane.y0 + py, color, false);
                     } else if (mode == "uv") {
                         const int cx = static_cast<int>(std::floor(uv.x * 8.0));
                         const int cy = static_cast<int>(std::floor(uv.y * 8.0));
                         const bool light = ((cx + cy) & 1) == 0;
-                        color = light ? Rgb{0.94, 0.80, 0.32} : Rgb{0.18, 0.22, 0.42};
+                        Rgb color = light ? Rgb{0.94, 0.80, 0.32} : Rgb{0.18, 0.22, 0.42};
                         writePixel(image, pane.x0 + px, pane.y0 + py, color, false);
                     } else if (mode == "normals") {
                         const Vec3 sn = normalizedOr(n, Vec3{0, 0, 1});
-                        color = {sn.x * 0.5 + 0.5, sn.y * 0.5 + 0.5, sn.z * 0.5 + 0.5};
+                        Rgb color{sn.x * 0.5 + 0.5, sn.y * 0.5 + 0.5, sn.z * 0.5 + 0.5};
                         writePixel(image, pane.x0 + px, pane.y0 + py, color, false);
                     } else if (mode == "material_id") {
                         const int slot = std::max(0, a.material_slot);
                         const double hh = std::fmod(slot * 0.137 + 0.11, 1.0);
-                        color = {0.25 + 0.65 * std::fmod(hh * 3.0, 1.0),
-                                 0.25 + 0.65 * std::fmod(hh * 7.0 + 0.3, 1.0),
-                                 0.25 + 0.65 * std::fmod(hh * 11.0 + 0.6, 1.0)};
+                        Rgb color{0.25 + 0.65 * std::fmod(hh * 3.0, 1.0),
+                                  0.25 + 0.65 * std::fmod(hh * 7.0 + 0.3, 1.0),
+                                  0.25 + 0.65 * std::fmod(hh * 11.0 + 0.6, 1.0)};
                         std::hash<std::string> hasher;
                         const std::size_t oh = hasher(a.object);
                         color.r = std::clamp(color.r + ((oh & 0xff) / 255.0 - 0.5) * 0.08, 0.0, 1.0);
                         color.g = std::clamp(color.g + (((oh >> 8) & 0xff) / 255.0 - 0.5) * 0.08, 0.0, 1.0);
                         color.b = std::clamp(color.b + (((oh >> 16) & 0xff) / 255.0 - 0.5) * 0.08, 0.0, 1.0);
-                        (void)p;
                         writePixel(image, pane.x0 + px, pane.y0 + py, color, false);
                     }
                 }
             }
         }
-    }
+    };
+
+    for (int index : opaqueIndices) drawTriangle(triangles[static_cast<std::size_t>(index)], false);
+    for (int index : transparentIndices) drawTriangle(triangles[static_cast<std::size_t>(index)], true);
 }
 
 bool validView(const std::string& v) {

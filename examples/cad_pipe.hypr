@@ -1,0 +1,17 @@
+# CAD mode: closed-solid modeling without game-asset requirements.
+# Run: hypr3d run examples/cad_pipe.hypr -o cad_pipe.hypr3d
+#      hypr3d check cad_pipe.hypr3d
+#      hypr3d export cad_pipe.hypr3d cad_pipe.glb
+
+units("mm")
+cad()  # same as cad(watertight=true, strict=true)
+
+# Swept pipe with capped ends (closed manifold).
+sweep("elbow", path=[[0, 0, 0], [0, 0, 40], [30, 0, 60]], radius=8, sides=24)
+
+# A box unioned with a cylindrical hub, using watertight boolean result.
+box("base", 60, 40, 12, at=[0, 0, 0])
+cylinder("hub", 12, 30, 32, at=[0, 0, 12])
+boolean("base", "hub", op="union")
+
+validate()

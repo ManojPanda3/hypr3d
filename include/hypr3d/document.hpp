@@ -36,6 +36,11 @@ struct ProfileThresholds {
     int max_vertices = 3000;
     bool require_collision = false;
     double ground_tolerance = 0.01;
+    bool require_uv = true;
+    bool require_material = true;
+    bool require_grounded = true;
+    bool watertight = false;
+    bool strict = false;
 };
 
 struct Document {

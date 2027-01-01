@@ -197,17 +197,20 @@ std::vector<Finding> validateDocument(const Document& doc, const std::string& pr
             Finding f;
             f.entity = name;
             f.rule = "boundary_edge";
-            f.severity = Severity::Warning;
+            f.severity = limits.watertight ? Severity::Error : Severity::Warning;
             f.has_measured = true;
             f.measured = static_cast<double>(stats.boundary_edges);
-            f.hint = "open edges are allowed for game assets but may indicate holes";
+            f.hint = limits.watertight
+                         ? "CAD mode requires closed watertight solids; cap open edges"
+                         : "open edges are allowed for game assets but may indicate holes";
             add(f);
         }
         if (stats.non_manifold_edges > 0) {
             Finding f;
             f.entity = name;
             f.rule = "non_manifold_edge";
-            f.severity = Severity::Warning;
+            f.severity = (limits.watertight && limits.strict) ? Severity::Error
+                                                              : Severity::Warning;
             f.has_measured = true;
             f.measured = static_cast<double>(stats.non_manifold_edges);
             f.hint = "edge shared by more than two faces";
@@ -227,7 +230,7 @@ std::vector<Finding> validateDocument(const Document& doc, const std::string& pr
             f.hint = "recalculate or flip face winding";
             add(f);
         }
-        if (missingUv > 0) {
+        if (missingUv > 0 && limits.require_uv) {
             Finding f;
             f.entity = name;
             f.rule = "missing_uv";
@@ -237,7 +240,7 @@ std::vector<Finding> validateDocument(const Document& doc, const std::string& pr
             f.hint = "run a planar or box UV projection";
             add(f);
         }
-        if (missingMaterial > 0) {
+        if (missingMaterial > 0 && limits.require_material) {
             Finding f;
             f.entity = name;
             f.rule = "missing_material";
@@ -251,7 +254,7 @@ std::vector<Finding> validateDocument(const Document& doc, const std::string& pr
         (void)max;
         if (!mesh.positions.empty()) {
             const double minZ = min.z;
-            if (std::fabs(minZ) > limits.ground_tolerance &&
+            if (limits.require_grounded && std::fabs(minZ) > limits.ground_tolerance &&
                 object.tags.count("intent:seated") == 0) {
                 Finding f;
                 f.entity = name;

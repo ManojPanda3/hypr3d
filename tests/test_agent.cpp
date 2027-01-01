@@ -490,6 +490,46 @@ inst("copy_c", "proto", position=[1, 2, 4])
         CHECK(nodeOffsetIs(zup, "copy_c", "copy_a", -1, 2, 4));
     }
 
+    {
+        // GLB export deduplicates corners and uses 16-bit indices for small meshes.
+        const path glbRoot = root / "glbcheck";
+        create_directories(glbRoot, ec);
+        Session glbScene(glbRoot.string());
+        callOk(glbScene, "run", scriptArgs(R"(
+material("mat", color="#ff0000")
+sphere("ball", 1, 16, 8)
+smooth("ball")
+assign_material(target="ball", material="mat")
+)"));
+        callOk(glbScene, "export", R"({"format":"glb","path":"ball.glb"})");
+        Json::Value ball = parseGlbJson(readFile(glbRoot / "ball.glb"));
+        const Json::Value* meshes = ball.find("meshes");
+        const Json::Value* accessors = ball.find("accessors");
+        CHECK(meshes && accessors && meshes->asArray().size() == 1);
+        if (meshes && accessors && meshes->asArray().size() == 1) {
+            const Json::Value* prims = meshes->asArray()[0].find("primitives");
+            CHECK(prims && prims->asArray().size() == 1);
+            if (prims && prims->asArray().size() == 1) {
+                const Json::Value& prim = prims->asArray()[0];
+                const Json::Value* pos = prim.find("attributes")->find("POSITION");
+                const Json::Value* idx = prim.find("indices");
+                CHECK(pos && idx && pos->isNumber() && idx->isNumber());
+                if (pos && idx && pos->isNumber() && idx->isNumber()) {
+                    const int posCount = static_cast<int>(
+                        accessors->asArray()[static_cast<std::size_t>(pos->asNumber())]["count"].asNumber());
+                    const int idxCount = static_cast<int>(
+                        accessors->asArray()[static_cast<std::size_t>(idx->asNumber())]["count"].asNumber());
+                    const int comp = static_cast<int>(
+                        accessors->asArray()[static_cast<std::size_t>(idx->asNumber())]["componentType"].asNumber());
+                    CHECK(posCount == 151);
+                    CHECK(idxCount == 672);
+                    CHECK(posCount * 2 < idxCount);
+                    CHECK(comp == 5123);
+                }
+            }
+        }
+    }
+
     if (failures != 0) {
         std::cerr << failures << " agent test failures\n";
         return 1;

@@ -568,6 +568,9 @@ ProfileThresholds profileThresholds(const std::string& profile, const Json::Valu
         result = {100000, 60000, true, 0.02};
     } else if (profile == "kit") {
         result = {15000, 10000, false, 0.01};
+    } else if (profile == "cad") {
+        // CAD mode: solid-model checks instead of game-asset conventions.
+        result = {200000, 200000, false, 0.0, false, false, false, true, true};
     } else {
         result = {5000, 3000, false, 0.01};
     }
@@ -582,10 +585,18 @@ ProfileThresholds profileThresholds(const std::string& profile, const Json::Valu
     if (readNumber(overrides, "ground_tolerance", number)) {
         result.ground_tolerance = number;
     }
-    if (const Json::Value* collision = overrides.find("require_collision");
-        collision && collision->isBool()) {
-        result.require_collision = collision->asBool();
-    }
+    const auto boolOverride = [&](const char* key, bool& target) {
+        if (const Json::Value* value = overrides.find(key); value && value->isBool()) {
+            target = value->asBool();
+        }
+    };
+    boolOverride("require_collision", result.require_collision);
+    boolOverride("require_uv", result.require_uv);
+    boolOverride("require_material", result.require_material);
+    boolOverride("require_grounded", result.require_grounded);
+    boolOverride("watertight", result.watertight);
+    boolOverride("strict", result.strict);
+    if (result.strict) result.watertight = true;
     return result;
 }
 

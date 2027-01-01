@@ -1,5 +1,6 @@
 #include "hypr3d/lang.hpp"
 #include "hypr3d/document.hpp"
+#include "hypr3d/validate.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -275,6 +276,72 @@ int main() {
         }
         assert(smoothFaces > 0);
         assert(smoothFaces < doc4.objects.at("auto_cyl").mesh.faces.size());
+    }
+
+    {
+        Document doc5;
+        Lang::RuntimeState state5;
+        auto cadOut = Lang::evaluate(R"(
+            cad()
+            box("solid", 2, 2, 2)
+            move("solid", 1, 2, 3)
+            plane("open", 2, 2)
+        )", doc5, state5);
+        requireOk(cadOut);
+        assert(doc5.profile == "cad");
+        const auto cadFindings = validateDocument(doc5, doc5.profile, doc5.overrides);
+        bool solidHasFinding = false;
+        bool openBoundaryError = false;
+        for (const Finding& finding : cadFindings) {
+            if (finding.entity == "solid") solidHasFinding = true;
+            if (finding.entity == "open" && finding.rule == "boundary_edge" &&
+                finding.severity == Severity::Error) {
+                openBoundaryError = true;
+            }
+        }
+        assert(!solidHasFinding);
+        assert(openBoundaryError);
+
+        auto relaxed = Lang::evaluate("cad(watertight=false, strict=false)\n", doc5, state5);
+        requireOk(relaxed);
+        const auto relaxedFindings = validateDocument(doc5, doc5.profile, doc5.overrides);
+        bool boundaryWarning = false;
+        for (const Finding& finding : relaxedFindings) {
+            if (finding.entity == "open" && finding.rule == "boundary_edge" &&
+                finding.severity == Severity::Warning) {
+                boundaryWarning = true;
+            }
+        }
+        assert(boundaryWarning);
+
+        auto off = Lang::evaluate("cad(false)\n", doc5, state5);
+        requireOk(off);
+        assert(doc5.profile == "prop");
+        assert(!doc5.overrides.contains("watertight"));
+    }
+
+    {
+        // Regression: a sibling statement after a nested indented block inside
+        // def/for blocks used to fail with "expected newline or dedent".
+        Document doc6;
+        Lang::RuntimeState state6;
+        auto nested = Lang::evaluate(R"(
+            def add_squares(n):
+                _s = 0
+                for i in range(n):
+                    _s = _s + i * i
+                box("helper_box", 1, 1, 1)
+                _s
+            for j in range(2):
+                for k in range(2):
+                    _t = j + k
+                box("loop_" + str(j), 1, 1, 1)
+            add_squares(3)
+        )", doc6, state6);
+        requireOk(nested);
+        assert(doc6.objects.count("helper_box") == 1);
+        assert(doc6.objects.count("loop_0") == 1);
+        assert(doc6.objects.count("loop_1") == 1);
     }
 
     std::cout << "language tests passed\n";

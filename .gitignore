@@ -26,3 +26,4 @@ examples/*.glb
 examples/*.gltf
 examples/*.obj
 examples/*.stl
+.swarm
