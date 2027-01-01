@@ -2,7 +2,9 @@ function(hypr3d_add_test target source)
     add_executable(${target} ${source})
     target_link_libraries(${target} PRIVATE hypr3d_lib)
     # Tests use assert() for checks; keep them active in Release builds too.
-    target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-UNDEBUG>)
+    target_compile_options(${target} PRIVATE
+        $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-UNDEBUG>
+        $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>)
     add_test(NAME ${target} COMMAND ${target})
 endfunction()
 
