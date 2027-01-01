@@ -131,7 +131,7 @@ jobs:
           - arch: x86_64
             runner: macos-15-intel
           - arch: arm64
-            runner: macos-15
+            runner: macos-26
     env:
       ARCH: ${{ matrix.arch }}
     steps:
