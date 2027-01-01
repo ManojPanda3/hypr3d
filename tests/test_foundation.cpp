@@ -86,11 +86,13 @@ void testHashAndFormatting() {
 
 void testPathsAndAtomicWrite() {
     using namespace hypr3d;
-    const std::filesystem::path root =
+    const std::filesystem::path rawRoot =
         std::filesystem::temp_directory_path() / "hypr3d_foundation_test";
     std::error_code ec;
-    std::filesystem::remove_all(root, ec);
-    std::filesystem::create_directories(root, ec);
+    std::filesystem::remove_all(rawRoot, ec);
+    std::filesystem::create_directories(rawRoot, ec);
+    const std::filesystem::path root =
+        std::filesystem::weakly_canonical(rawRoot, ec);
 
     std::string resolved;
     std::string error;
