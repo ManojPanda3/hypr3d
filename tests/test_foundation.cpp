@@ -94,15 +94,18 @@ void testPathsAndAtomicWrite() {
     const std::filesystem::path root =
         std::filesystem::weakly_canonical(rawRoot, ec);
 
+    const std::filesystem::path outside = root.parent_path() / "hypr3d_outside";
+    std::filesystem::create_directories(outside, ec);
+
     std::string resolved;
     std::string error;
     assert(resolveConfinedPath(root.string(), "out/model.glb", resolved, error));
     assert(std::filesystem::path(resolved) == root / "out" / "model.glb");
     assert(!resolveConfinedPath(root.string(), "../escape.txt", resolved, error));
-    assert(!resolveConfinedPath(root.string(), "/etc/passwd", resolved, error));
+    assert(!resolveConfinedPath(root.string(), outside.string(), resolved, error));
+    assert(!resolveConfinedPath(root.string(),
+                                (outside / "escape.txt").string(), resolved, error));
 
-    const std::filesystem::path outside = root.parent_path() / "hypr3d_outside";
-    std::filesystem::create_directories(outside, ec);
     std::filesystem::create_directory_symlink(outside, root / "link", ec);
     if (!ec) {
         assert(!resolveConfinedPath(root.string(), "link/file.txt", resolved, error));
@@ -127,9 +130,17 @@ void testPathsAndAtomicWrite() {
 }  // namespace
 
 int main() {
-    testJson();
-    testHashAndFormatting();
-    testPathsAndAtomicWrite();
+    try {
+        std::cerr << "[foundation] json\n" << std::flush;
+        testJson();
+        std::cerr << "[foundation] hash\n" << std::flush;
+        testHashAndFormatting();
+        std::cerr << "[foundation] paths\n" << std::flush;
+        testPathsAndAtomicWrite();
+    } catch (const std::exception& error) {
+        std::cerr << "[foundation] exception: " << error.what() << "\n";
+        return 1;
+    }
     std::cout << "Foundation tests passed.\n";
     return 0;
 }
