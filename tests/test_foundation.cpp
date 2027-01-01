@@ -113,7 +113,9 @@ void testPathsAndAtomicWrite() {
     }
 
     const std::filesystem::path target = root / "nested" / "dir" / "file.json";
-    assert(atomicWriteFile(target.string(), std::string("{\"ok\":true}\0", 12), error));
+    const bool wrote = atomicWriteFile(target.string(), std::string("{\"ok\":true}\0", 12), error);
+    if (!wrote) std::cerr << "[foundation] atomicWriteFile failed: " << error << "\n";
+    assert(wrote);
     assert(std::filesystem::exists(target));
     std::ifstream in(target, std::ios::binary);
     std::string content((std::istreambuf_iterator<char>(in)),
